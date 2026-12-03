@@ -20,20 +20,21 @@ Modernization of the project (previous version: 1.2.5, January 2024). The tracki
 - TensorFlow.js 4.16 → 4.22, importing only `@tensorflow/tfjs-core` and the webgl / cpu backends instead of the complete `@tensorflow/tfjs` package.
 - MediaPipe Tasks Vision 0.10.9 → 1.2.3. The version of the wasm runtime loaded at runtime is now tied to the installed package, and checked at build time.
 - msgpack 2 → 3, mathjs 11 → 15, tinyqueue 2 → 3, ml-matrix 6.15. `npm audit` reports no vulnerabilities (previously 13).
-- Examples updated to A-Frame 1.8.0 and its current renderer attributes.
+- Examples updated to A-Frame 1.8.0 and its current renderer attributes. A-Frame 1.8 creates the systems of a scene after `DOMContentLoaded`, so the examples with their own buttons now read `sceneEl.systems["mindar-image-system"]` / `["mindar-face-system"]` when a button is used instead of when the page loads. Pages written for older A-Frame versions need the same change.
 - `package.json` has an `exports` map: `mind-ar/image`, `mind-ar/image-three`, `mind-ar/face`, `mind-ar/face-three`, `mind-ar/offline-compiler`. The `mind-ar/dist/*` and `mind-ar/src/*` paths keep working. The broken CommonJS `index.js` of the ES module package was fixed.
 - Face tracking no longer includes OpenCV (2 MB of javascript with an embedded wasm binary, compiled on every page load). It was only used for a few matrix operations of the face geometry estimator (4x4 inverse, 3x3 SVD, `solvePnP`, `Rodrigues`), which are plain javascript now. The results are the same: the differences measured against the OpenCV implementation are below 1e-12 (`npm run test:unit`). `src/libs/opencv.js`, `opencv-wasm.js` and `opencv-helper.js` were removed.
-- Bundle sizes (minified): `mindar-image-aframe.prod.js` 1759 kB → 623 kB (gzip 302 kB → 160 kB); image tracking ES module chunk 2199 kB → 724 kB (gzip 373 kB → 172 kB); `mindar-face-aframe.prod.js` 2175 kB → 209 kB (gzip ~770 kB → 66 kB); face tracking ES module chunk 2253 kB → 253 kB (gzip ~770 kB → 68 kB).
+- Bundle sizes (minified): `mindar-image-aframe.prod.js` 1759 kB → 623 kB (gzip 302 kB → 160 kB); image tracking ES module chunk 2199 kB → 724 kB (gzip 373 kB → 172 kB); `mindar-face-aframe.prod.js` 2175 kB → 210 kB (gzip ~770 kB → 66 kB); face tracking ES module chunk 2253 kB → 255 kB (gzip ~770 kB → 68 kB).
 
 ### Performance
 
 - The processing loops wait for a new camera frame (`requestVideoFrameCallback`, with a fallback) instead of running on every display refresh. On a 60-120 Hz screen with a 30 fps camera, the same frame was processed 2-4 times.
 - Face tracking runs MediaPipe in `VIDEO` mode, which tracks the face between frames instead of running the face detector on every frame. The MediaPipe graph is reused across `stop()` / `start()`.
-- Face tracking falls back to the MediaPipe CPU delegate when the GPU delegate cannot be created.
+- Face tracking falls back to the MediaPipe CPU delegate when the GPU delegate cannot be created, or does not work (see Fixes).
 - The face pose is computed directly from the fitted face geometry, instead of an iterative `solvePnP` on every frame that converged to the same pose.
 
 ### Fixes
 
+- Face tracking showed the camera but never a face on devices where the MediaPipe GPU delegate returns invalid landmarks (huge or NaN coordinates) without reporting an error: every frame failed. Seen on the Adreno 830 (Snapdragon 8 Elite) in Chrome 158 for Android. The results are validated now: face tracking switches to the CPU delegate for the rest of the page, and replaces a MediaPipe graph that stopped with an error. See [KnownIssues.md](KnownIssues.md).
 - Face tracking leaked ~20 OpenCV matrices (wasm memory) on every frame (OpenCV is no longer used).
 - The face geometry estimator can no longer return a mirrored face pose (a reflection instead of a rotation) for degenerate landmarks, as in the MediaPipe implementation it is based on.
 - Image tracking leaked 4 gpu tensors per detector instance (every `start()`, and every image scale during compilation), and the tensors and web worker of the controller were never released by `MindARThree.stop()`.

@@ -1,6 +1,6 @@
 // Unit test of the face geometry estimator (src/face-target/face-geometry/estimator.js):  npm run test:unit
 //
-// Up to v1.3.0 the estimator used OpenCV (4x4 inverse, SVDecomp, solvePnP, Rodrigues). It is plain javascript
+// Before v1.3.0 the estimator used OpenCV (4x4 inverse, SVDecomp, solvePnP, Rodrigues). It is plain javascript
 // now, and has to keep producing the same result: fixtures/face-estimator.json has the output of the OpenCV
 // implementation for several sets of landmarks.
 import test from 'node:test';

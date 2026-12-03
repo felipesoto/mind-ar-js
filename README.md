@@ -238,6 +238,7 @@ The previous import paths (`mind-ar/dist/mindar-image-three.prod.js`, `mind-ar/s
 
 - The renderer pixel ratio is capped at 2 (many phones have 3x screens or more, which is very expensive to render for little visual gain). Call `mindarThree.renderer.setPixelRatio(...)` after creating `MindARThree` to change it.
 - Always call `stop()` when leaving the AR view of a single page application: it stops the camera and releases the resources of the tracker (gpu memory, web worker, video element).
+- Face tracking runs the MediaPipe model on the GPU, and switches to the CPU by itself on devices where the GPU version is not available or returns invalid results (see [KnownIssues.md](KnownIssues.md)).
 - Image targets with rich detail and contrast are found faster and tracked more reliably. Test your targets with the compiler tool below.
 
 #### Self-hosting the face tracking model
