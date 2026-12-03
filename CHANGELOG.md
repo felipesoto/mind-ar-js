@@ -22,17 +22,20 @@ Modernization of the project (previous version: 1.2.5, January 2024). The tracki
 - msgpack 2 → 3, mathjs 11 → 15, tinyqueue 2 → 3, ml-matrix 6.15. `npm audit` reports no vulnerabilities (previously 13).
 - Examples updated to A-Frame 1.8.0 and its current renderer attributes.
 - `package.json` has an `exports` map: `mind-ar/image`, `mind-ar/image-three`, `mind-ar/face`, `mind-ar/face-three`, `mind-ar/offline-compiler`. The `mind-ar/dist/*` and `mind-ar/src/*` paths keep working. The broken CommonJS `index.js` of the ES module package was fixed.
-- Bundle sizes (minified): `mindar-image-aframe.prod.js` 1759 kB → 623 kB (gzip 302 kB → 160 kB); image tracking ES module chunk 2199 kB → 724 kB (gzip 373 kB → 172 kB). The face tracking bundles are unchanged (~2.2 MB, mostly OpenCV).
+- Face tracking no longer includes OpenCV (2 MB of javascript with an embedded wasm binary, compiled on every page load). It was only used for a few matrix operations of the face geometry estimator (4x4 inverse, 3x3 SVD, `solvePnP`, `Rodrigues`), which are plain javascript now. The results are the same: the differences measured against the OpenCV implementation are below 1e-12 (`npm run test:unit`). `src/libs/opencv.js`, `opencv-wasm.js` and `opencv-helper.js` were removed.
+- Bundle sizes (minified): `mindar-image-aframe.prod.js` 1759 kB → 623 kB (gzip 302 kB → 160 kB); image tracking ES module chunk 2199 kB → 724 kB (gzip 373 kB → 172 kB); `mindar-face-aframe.prod.js` 2175 kB → 209 kB (gzip ~770 kB → 66 kB); face tracking ES module chunk 2253 kB → 253 kB (gzip ~770 kB → 68 kB).
 
 ### Performance
 
 - The processing loops wait for a new camera frame (`requestVideoFrameCallback`, with a fallback) instead of running on every display refresh. On a 60-120 Hz screen with a 30 fps camera, the same frame was processed 2-4 times.
 - Face tracking runs MediaPipe in `VIDEO` mode, which tracks the face between frames instead of running the face detector on every frame. The MediaPipe graph is reused across `stop()` / `start()`.
 - Face tracking falls back to the MediaPipe CPU delegate when the GPU delegate cannot be created.
+- The face pose is computed directly from the fitted face geometry, instead of an iterative `solvePnP` on every frame that converged to the same pose.
 
 ### Fixes
 
-- Face tracking leaked ~20 OpenCV matrices (wasm memory) on every frame.
+- Face tracking leaked ~20 OpenCV matrices (wasm memory) on every frame (OpenCV is no longer used).
+- The face geometry estimator can no longer return a mirrored face pose (a reflection instead of a rotation) for degenerate landmarks, as in the MediaPipe implementation it is based on.
 - Image tracking leaked 4 gpu tensors per detector instance (every `start()`, and every image scale during compilation), and the tensors and web worker of the controller were never released by `MindARThree.stop()`.
 - Camera start on iOS: the video is muted / inline through properties (not only attributes) and `play()` is called explicitly.
 - Orientation changes: the layout is updated on the `resize` event of the video, which fires after the window `resize` event when a phone is rotated.
@@ -47,3 +50,4 @@ Modernization of the project (previous version: 1.2.5, January 2024). The tracki
 - Face tracking: `wasmPath` and `modelPath` options (three.js, A-Frame and `Controller`) to self-host the MediaPipe runtime and model.
 - `Controller.dispose()` for face tracking, `dispose()` on the image tracking `Tracker`, `Detector`, `CropDetector` and `InputLoader`.
 - End-to-end tests with a simulated camera (`npm run test:e2e`), on Chromium, Firefox and WebKit.
+- Unit tests of the face geometry estimator (`npm run test:unit`), against reference results of the previous OpenCV implementation.

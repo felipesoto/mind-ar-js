@@ -1,7 +1,6 @@
 // ref: https://github.com/google/mediapipe/blob/master/mediapipe/modules/face_geometry/libs/geometry_pipeline.cc#L72-L290
 //
 import {positions as canonicalMetricLandmarks, landmarkBasis} from "./face-data.js";
-import {opencv} from "../../libs/opencv-helper.js";
 
 const landmarkWeights = [];
 for (let i = 0; i < canonicalMetricLandmarks.length; i++) {
@@ -15,14 +14,6 @@ const sqrtWeights = [];
 for (let i = 0; i < landmarkWeights.length; i++) {
   sqrtWeights[i] = Math.sqrt(landmarkWeights[i]); 
 }
-
-const majorLandmarkIndexes = [33,263,61,291,199]; // for computing solvePnP
-landmarkBasis.forEach(([index, w]) => {
-  if (!majorLandmarkIndexes.includes(index)) {
-    majorLandmarkIndexes.push(index);
-  }
-});
-majorLandmarkIndexes.sort((a, b) => a-b);
 
 let leftMostLandmarkIndex = 0;
 let rightMostLandmarkIndex = 0;
@@ -91,103 +82,51 @@ class Estimator {
     this._unprojectScreen(metricLandmarks);
     this._changeHandedness(metricLandmarks);
 
-    const poseTransformMat = this._solveWeightedOrthogonal(canonicalMetricLandmarks, metricLandmarks, sqrtWeights);
-    //console.log("estimator poseTransformMat", poseTransformMat);
+    // metricLandmarks = scale * rotation * (landmarks in the canonical face space) + translation
+    const {rotation, scale, translation} = this._solveWeightedOrthogonal(canonicalMetricLandmarks, metricLandmarks, sqrtWeights);
 
-    const poseTransformMatCV = opencv.matFromArray(4, 4, opencv.CV_64F, [
-      poseTransformMat[0][0], poseTransformMat[0][1], poseTransformMat[0][2], poseTransformMat[0][3],
-      poseTransformMat[1][0], poseTransformMat[1][1], poseTransformMat[1][2], poseTransformMat[1][3],
-      poseTransformMat[2][0], poseTransformMat[2][1], poseTransformMat[2][2], poseTransformMat[2][3],
-      poseTransformMat[3][0], poseTransformMat[3][1], poseTransformMat[3][2], poseTransformMat[3][3],
-    ]);
-    //console.log("estimator poseTransformMatCV", poseTransformMatCV.data64F);
-    const invPoseTransformMatCV = poseTransformMatCV.inv(0); // argument is method?. 0=DECOMP_LU?
-    //console.log("estimator __inv", invPoseTransformMatCV);
-
-    const invPoseTransformData = invPoseTransformMatCV.data64F;
-    const invPoseTransformMat = [
-      [invPoseTransformData[0], invPoseTransformData[1], invPoseTransformData[2], invPoseTransformData[3]],
-      [invPoseTransformData[4], invPoseTransformData[5], invPoseTransformData[6], invPoseTransformData[7]],
-      [invPoseTransformData[8], invPoseTransformData[9], invPoseTransformData[10], invPoseTransformData[11]],
-      [invPoseTransformData[12], invPoseTransformData[13], invPoseTransformData[14], invPoseTransformData[15]],
-    ];
-    // opencv Mats live in the wasm heap and are not garbage collected: they must be deleted explicitly,
-    // otherwise memory grows on every frame
-    poseTransformMatCV.delete();
-    invPoseTransformMatCV.delete();
-
-    //const invPoseTransformMat = mlMatrix.inverse(new mlMatrix.Matrix(poseTransformMat)).data;
-
-    //console.log("estimator invPoseTransformMat", invPoseTransformMat);
+    // move the landmarks to the canonical face space, with the inverse of the pose transform:
+    //   rotation^T * (metricLandmark - translation) / scale
     const newMetricLandmarks = [];
     for (let l = 0; l < metricLandmarks.length; l++) {
-      newMetricLandmarks[l] = [];
-      for (let k = 0; k < 3; k++) {
-	newMetricLandmarks[l][k] = invPoseTransformMat[k][3];
-	for (let i = 0; i < 3; i++) {
-	  newMetricLandmarks[l][k] += invPoseTransformMat[k][i] * metricLandmarks[l][i];
-	}
-      }
+      const d0 = metricLandmarks[l][0] - translation[0];
+      const d1 = metricLandmarks[l][1] - translation[1];
+      const d2 = metricLandmarks[l][2] - translation[2];
+      newMetricLandmarks[l] = [
+        (rotation[0][0] * d0 + rotation[1][0] * d1 + rotation[2][0] * d2) / scale,
+        (rotation[0][1] * d0 + rotation[1][1] * d1 + rotation[2][1] * d2) / scale,
+        (rotation[0][2] * d0 + rotation[1][2] * d1 + rotation[2][2] * d2) / scale,
+      ];
     }
-    //console.log("estimator canonicalMetricLandmarks", canonicalMetricLandmarks);
-    //console.log("estimator newMetricLandmarks", newMetricLandmarks);
 
-    const modelPoints = [];
-    const imagePoints = [];
-    majorLandmarkIndexes.forEach((idx) => {
-      modelPoints.push(newMetricLandmarks[idx][0], newMetricLandmarks[idx][1], newMetricLandmarks[idx][2]);
-      //modelPoints.push(canonicalMetricLandmarks[idx][0], canonicalMetricLandmarks[idx][1], canonicalMetricLandmarks[idx][2]);
-      imagePoints.push(landmarks[idx][0] * this.frameWidth , landmarks[idx][1] * this.frameHeight);
-    });
-    //console.log("estimator modelPoints", modelPoints);
-    //console.log("estimator imagePoints", imagePoints);
-
-    const modelPointsMat = opencv.matFromArray(modelPoints.length/3, 3, opencv.CV_64F, modelPoints);
-    const imagePointsMat = opencv.matFromArray(imagePoints.length/2, 2, opencv.CV_64F, imagePoints);
-
-    const cameraMatrix = opencv.matFromArray(3, 3, opencv.CV_64F, [
-      this.focalLength, 0, this.center[0],
-      0, this.focalLength, this.center[1],
-      0, 0, 1
-    ]);
-
-    const distCoeffs = opencv.Mat.zeros(4, 1, opencv.CV_64F); // Assuming no lens distortion
-
-    const rvecs = new opencv.Mat(3, 1, opencv.CV_64F);
-    const tvecs = new opencv.Mat(3, 1, opencv.CV_64F);
-    const rvecs2 = new opencv.Mat(3, 3, opencv.CV_64F);
-
-    opencv.solvePnP(modelPointsMat, imagePointsMat, cameraMatrix, distCoeffs, rvecs, tvecs, false);
-    opencv.Rodrigues(rvecs, rvecs2);
-
+    // The face matrix is the rigid transform (no scale) that places newMetricLandmarks in front of a camera
+    // with focal length = frame width, such that they project onto the detected landmarks.
+    //
+    // Previous versions solved it as a perspective-n-point problem (OpenCV solvePnP). That is not needed:
+    // metricLandmarks are the detected landmarks unprojected with that same camera, and a perspective
+    // projection does not change when a point is scaled, so
+    //
+    //   rotation * newMetricLandmark + translation / scale  ( = metricLandmark / scale )
+    //
+    // projects exactly onto the detected landmark, for every landmark. This is the pose with zero
+    // reprojection error that solvePnP converged to (see testing/unit/face-estimator.test.mjs).
     const m = [
-      rvecs2.data64F[0], rvecs2.data64F[1], rvecs2.data64F[2], tvecs.data64F[0],
-      -rvecs2.data64F[3], -rvecs2.data64F[4], -rvecs2.data64F[5], -tvecs.data64F[1],
-      -rvecs2.data64F[6], -rvecs2.data64F[7], -rvecs2.data64F[8], -tvecs.data64F[2],
+      rotation[0][0], rotation[0][1], rotation[0][2], translation[0] / scale,
+      rotation[1][0], rotation[1][1], rotation[1][2], translation[1] / scale,
+      rotation[2][0], rotation[2][1], rotation[2][2], translation[2] / scale,
       0, 0, 0, 1
     ];
     const faceScale = (newMetricLandmarks[rightMostLandmarkIndex][0] - newMetricLandmarks[leftMostLandmarkIndex][0]);
-
-    modelPointsMat.delete();
-    imagePointsMat.delete();
-    cameraMatrix.delete();
-    distCoeffs.delete();
-    rvecs.delete();
-    tvecs.delete();
-    rvecs2.delete();
 
     return {metricLandmarks: newMetricLandmarks, faceMatrix: m, faceScale};
   }
 
   _estimateScale(landmarks) {
-    const transformMat = this._solveWeightedOrthogonal(canonicalMetricLandmarks, landmarks, sqrtWeights)
-    const scale = Math.sqrt(transformMat[0][0] * transformMat[0][0] + 
-      transformMat[0][1] * transformMat[0][1] + 
-      transformMat[0][2] * transformMat[0][2]);
-    return scale;
+    return this._solveWeightedOrthogonal(canonicalMetricLandmarks, landmarks, sqrtWeights).scale;
   }
 
-  // Orthogonal Procrustes solver
+  // Orthogonal Procrustes solver: the similarity transform (rotation, uniform scale, translation) that best
+  // maps sources to targets (weighted least squares)
   _solveWeightedOrthogonal(sources, targets, sqrtWeights) {
     const weightedSources = [];
     const weightedTargets = [];
@@ -272,40 +211,79 @@ class Estimator {
       translation[k] /= totalWeight;
     }
 
-    const transformMat = [
-      [rotationAndScale[0][0], rotationAndScale[0][1], rotationAndScale[0][2], translation[0]],
-      [rotationAndScale[1][0], rotationAndScale[1][1], rotationAndScale[1][2], translation[1]],
-      [rotationAndScale[2][0], rotationAndScale[2][1], rotationAndScale[2][2], translation[2]],
-      [0, 0, 0, 1]
-    ];
-    //console.log("estimator transformMat", transformMat);
-
-    return transformMat;
+    // targets = scale * rotation * sources + translation
+    return {rotation, scale, translation};
   }
 
-  _computeOptimalRotation(design_matrix) {
-    const designMatrixMat = opencv.matFromArray(3, 3, opencv.CV_64F, [
-      design_matrix[0][0], design_matrix[0][1], design_matrix[0][2],
-      design_matrix[1][0], design_matrix[1][1], design_matrix[1][2],
-      design_matrix[2][0], design_matrix[2][1], design_matrix[2][2]
-    ]);
-    const wMat = new opencv.Mat(3, 1, opencv.CV_64F);
-    const uMat = new opencv.Mat(3, 3, opencv.CV_64F);
-    const vtMat = new opencv.Mat(3, 3, opencv.CV_64F);
-    opencv.SVDecomp(designMatrixMat, wMat, uMat, vtMat);
+  // The rotation closest to the design matrix: U * V^T, from its singular value decomposition U * S * V^T
+  _computeOptimalRotation(designMatrix) {
+    // One-sided Jacobi SVD: the columns of g are rotated until they are orthogonal to each other.
+    // They converge to the columns of U * S, and v accumulates the rotations.
+    const g = [designMatrix[0].slice(), designMatrix[1].slice(), designMatrix[2].slice()];
+    const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
-    const rotation = [[0,0,0], [0,0,0], [0,0,0]];
-    for (let k = 0; k < 3; k++) {
-      for (let l = 0; l < 3; l++) {
-	for (let i = 0; i < 3; i++) {
-	  rotation[k][l] += uMat.data64F[k*3+i] * vtMat.data64F[i*3+l];
-	}
+    for (let sweep = 0; sweep < 60; sweep++) {
+      let rotated = false;
+      for (let p = 0; p < 2; p++) {
+        for (let q = p + 1; q < 3; q++) {
+          let alpha = 0, beta = 0, gamma = 0;
+          for (let i = 0; i < 3; i++) {
+            alpha += g[i][p] * g[i][p];
+            beta += g[i][q] * g[i][q];
+            gamma += g[i][p] * g[i][q];
+          }
+          if (gamma === 0 || Math.abs(gamma) <= 1e-15 * Math.sqrt(alpha * beta)) continue;
+          rotated = true;
+
+          const zeta = (beta - alpha) / (2 * gamma);
+          const t = (zeta >= 0? 1: -1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+          const c = 1 / Math.sqrt(1 + t * t);
+          const s = c * t;
+          for (let i = 0; i < 3; i++) {
+            const gp = g[i][p], gq = g[i][q];
+            g[i][p] = c * gp - s * gq;
+            g[i][q] = s * gp + c * gq;
+            const vp = v[i][p], vq = v[i][q];
+            v[i][p] = c * vp - s * vq;
+            v[i][q] = s * vp + c * vq;
+          }
+        }
+      }
+      if (!rotated) break;
+    }
+
+    // singular values, and the columns of U
+    const singularValues = [0, 0, 0];
+    for (let j = 0; j < 3; j++) {
+      singularValues[j] = Math.sqrt(g[0][j] * g[0][j] + g[1][j] * g[1][j] + g[2][j] * g[2][j]);
+    }
+    const u = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (let j = 0; j < 3; j++) {
+      for (let i = 0; i < 3; i++) {
+        u[i][j] = g[i][j] / singularValues[j];
       }
     }
-    designMatrixMat.delete();
-    wMat.delete();
-    uMat.delete();
-    vtMat.delete();
+
+    // The direction of the smallest singular value is the cross product of the other two. This is the same
+    // column as above, except that it disallows a reflection (det = -1, as mediapipe does: v is a rotation,
+    // so u has to be one too) and that it is still defined when the smallest singular value is zero.
+    let k = 0;
+    if (singularValues[1] < singularValues[k]) k = 1;
+    if (singularValues[2] < singularValues[k]) k = 2;
+    const a = (k + 1) % 3;
+    const b = (k + 2) % 3;
+    u[0][k] = u[1][a] * u[2][b] - u[2][a] * u[1][b];
+    u[1][k] = u[2][a] * u[0][b] - u[0][a] * u[2][b];
+    u[2][k] = u[0][a] * u[1][b] - u[1][a] * u[0][b];
+
+    const rotation = [[0,0,0], [0,0,0], [0,0,0]];
+    for (let i = 0; i < 3; i++) {
+      for (let l = 0; l < 3; l++) {
+        for (let j = 0; j < 3; j++) {
+          rotation[i][l] += u[i][j] * v[l][j];
+        }
+      }
+    }
     return rotation;
   }
 

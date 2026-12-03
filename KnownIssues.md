@@ -33,9 +33,11 @@ Ref issue: https://github.com/hiukim/mind-ar-js/issues/360
 
 The MediaPipe wasm runtime and the face landmarker model are downloaded from `cdn.jsdelivr.net` and `storage.googleapis.com` when face tracking starts. Use the `wasmPath` and `modelPath` options to serve them from your own domain (see the README).
 
-## Face tracking bundle size
+## Face tracking download size
 
-The face tracking bundles are ~2.2 MB (770 kB gzipped). Most of it is OpenCV, which is only used for a few matrix operations (SVD, solvePnP).
+The face tracking bundles are ~0.2 MB (66 kB gzipped) since v1.3.0, which removed OpenCV (they were ~2.2 MB, 770 kB gzipped). Most of what remains is the javascript API of MediaPipe.
+
+The largest downloads of face tracking are not part of the bundles: the MediaPipe wasm runtime (14.7 MB, 3.3 MB as compressed by the CDN) and the face landmarker model (3.8 MB) are fetched when face tracking starts, and cached by the browser.
 
 ## End-to-end tests on WebKit
 

@@ -18,10 +18,10 @@ MindAR is a web augmented reality library. Highlighted features include:
 This fork continues from MindAR v1.2.5 and brings the project up to date with current browsers, libraries and tooling:
 
 - **Current dependencies**: Vite 8, three.js r187 (peer dependency, r160 or newer), A-Frame 1.8, MediaPipe Tasks Vision 1.2.3, TensorFlow.js 4.22 (core + webgl backend only). `npm audit` reports no vulnerabilities.
-- **Smaller downloads**: the image tracking bundle is 65% smaller (`mindar-image-aframe.prod.js`: 1.76 MB → 0.62 MB, 160 kB gzipped).
+- **Smaller downloads**: the image tracking bundle is 65% smaller (`mindar-image-aframe.prod.js`: 1.76 MB → 0.62 MB, 160 kB gzipped), and the face tracking bundle 90% smaller (`mindar-face-aframe.prod.js`: 2.17 MB → 0.21 MB, 66 kB gzipped) because it no longer includes OpenCV.
 - **Better performance on phones**: one processing pass per camera frame (`requestVideoFrameCallback`) instead of one per display refresh, MediaPipe in video mode, render resolution capped at 2x device pixel ratio.
-- **Stability**: fixed memory leaks (gpu tensors, OpenCV matrices allocated on every face tracking frame, web workers and MediaPipe graphs left behind by `stop()`), more reliable camera start on iOS, `stop()` / `start()` / `switchCamera()` can be called repeatedly.
-- **Automated tests**: end-to-end tests of the production build with a simulated camera, on Chromium, Firefox and WebKit.
+- **Stability**: fixed memory leaks (gpu tensors, wasm memory allocated on every face tracking frame, web workers and MediaPipe graphs left behind by `stop()`), more reliable camera start on iOS, `stop()` / `start()` / `switchCamera()` can be called repeatedly.
+- **Automated tests**: end-to-end tests of the production build with a simulated camera, on Chromium, Firefox and WebKit, and unit tests of the face geometry estimator.
 
 See [CHANGELOG.md](CHANGELOG.md) for the complete list, including the (few) breaking changes.
 
@@ -283,7 +283,7 @@ Whatever you can think of. It's an opensource web AR framework for everyone!
 
 1. `/src` folder contains majority of the source code
 2. `/examples` folder contains examples to test out during development
-3. `/testing/e2e` folder contains the automated end-to-end tests
+3. `/testing/e2e` folder contains the automated end-to-end tests, and `/testing/unit` the unit tests
 
 #### Setup
 
@@ -315,7 +315,9 @@ The examples need a webcam. To work without one, see the simulated camera of the
 
 #### Tests
 
-run `> npm run build` and then `> npm run test:e2e`. Docker is required.
+`> npm run test:unit` runs the unit tests in node.js: they check the face geometry estimator (face matrix, face scale, metric landmarks) against reference results for several sets of face landmarks.
+
+For the end-to-end tests, run `> npm run build` and then `> npm run test:e2e`. Docker is required.
 
 The tests open the production build in real browsers (Playwright, inside a container), replace the camera with a video stream of a target image or a face, and check the complete pipeline: target compilation, detection, tracking, anchors, `stop()` / `start()` cycles and gpu memory leaks.
 
