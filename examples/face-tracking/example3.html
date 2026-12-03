@@ -10,7 +10,8 @@
     <script>
       document.addEventListener("DOMContentLoaded", function() {
 	const sceneEl = document.querySelector('a-scene');
-	const arSystem = sceneEl.systems["mindar-face-system"];
+	// looked up on use: the scene has not created its systems yet when DOMContentLoaded fires
+	const arSystem = () => sceneEl.systems["mindar-face-system"];
 
 	const exampleTargetLink = document.querySelector('#example-target-link');
 	const startButton = document.querySelector("#example-start-button");
@@ -38,13 +39,13 @@
         });
 
 	startButton.addEventListener('click', () => {
-	  arSystem.start(); // start AR 
+	  arSystem().start(); // start AR 
         });
 	stopButton.addEventListener('click', () => {
-	  arSystem.stop(); // stop
+	  arSystem().stop(); // stop
 	});
 	switchCameraButton.addEventListener('click', () => {
-	  arSystem.switchCamera();
+	  arSystem().switchCamera();
 	});
       });
     </script>

@@ -35,22 +35,23 @@
        const detect0Button = document.getElementById("detect-0-button");
        const detect1Button = document.getElementById("detect-1-button");
        const sceneEl = document.querySelector('a-scene');
-       const arSystem = sceneEl.systems["mindar-image-system"];
+       // looked up on use: the scene has not created its systems yet when DOMContentLoaded fires
+       const arSystem = () => sceneEl.systems["mindar-image-system"];
 
        detectAllButton.addEventListener("click", () => {
 	 console.log("detecting all...");
-	 arSystem.switchTarget(-1);
+	 arSystem().switchTarget(-1);
        });
        detect0Button.addEventListener("click", () => {
 	 console.log("detecting 0 only...");
-	 arSystem.switchTarget(0);
+	 arSystem().switchTarget(0);
        });
        detect1Button.addEventListener("click", () => {
 	 console.log("detecting 1 only...");
-	 arSystem.switchTarget(1);
+	 arSystem().switchTarget(1);
        });
        startButton.addEventListener('click', () => {
-	 arSystem.start(); // start AR 
+	 arSystem().start(); // start AR 
        });
      });
    </script>

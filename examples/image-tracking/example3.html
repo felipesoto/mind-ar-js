@@ -11,7 +11,8 @@
     <script>
       document.addEventListener("DOMContentLoaded", function() {
 	const sceneEl = document.querySelector('a-scene');
-	const arSystem = sceneEl.systems["mindar-image-system"];
+	// looked up on use: the scene has not created its systems yet when DOMContentLoaded fires
+	const arSystem = () => sceneEl.systems["mindar-image-system"];
 	const exampleTarget = document.querySelector('#example-target');
 	const exampleTargetLink = document.querySelector('#example-target-link');
 
@@ -60,16 +61,16 @@
 	controlOverlay.style.display = "block";
 
 	startButton.addEventListener('click', () => {
-	  arSystem.start(); // start AR 
+	  arSystem().start(); // start AR 
         });
 	stopButton.addEventListener('click', () => {
-	  arSystem.stop(); // stop
+	  arSystem().stop(); // stop
 	});
 	pauseButton.addEventListener('click', () => {
-	  arSystem.pause(true); // pause AR engine, but keep video feed
+	  arSystem().pause(true); // pause AR engine, but keep video feed
 	});
 	unpauseButton.addEventListener('click', () => {
-	  arSystem.unpause();
+	  arSystem().unpause();
 	});
       });
     </script>
