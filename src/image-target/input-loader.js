@@ -1,4 +1,4 @@
-import * as tf from '@tensorflow/tfjs';
+import * as tf from '@tensorflow/tfjs-core';
 
 // More efficient implementation for tf.browser.fromPixels
 //   original implementation: /node_modules/@tensorflow/tfjs-backend-webgl/src/kernels/FromPixels.ts
@@ -27,11 +27,17 @@ class InputLoader {
     backend.texData.get(this.tempPixelHandle.dataId).usage = 2;
   }
 
+  dispose() {
+    if (!this.tempPixelHandle) return;
+    tf.backend().disposeIntermediateTensorInfo(this.tempPixelHandle);
+    this.tempPixelHandle = null;
+  }
+
   // old method
   _loadInput(input) {
     return tf.tidy(() => {
       let inputImage = tf.browser.fromPixels(input);
-      inputImage = inputImage.mean(2);
+      inputImage = tf.mean(inputImage, 2);
       return inputImage;
     });
   }

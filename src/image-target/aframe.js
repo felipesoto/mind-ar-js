@@ -1,4 +1,5 @@
 import {Controller, UI} from './index.js';
+import {isCameraSupported, createCameraVideo, buildCameraConstraints, startCameraStream, stopCameraStream} from '../libs/camera.js';
 
 const needsDOMRefresh=document.readyState === 'complete'||document.readyState=='interactive';
 AFRAME.registerSystem('mindar-image-system', {
@@ -39,7 +40,11 @@ AFRAME.registerSystem('mindar-image-system', {
     }
 
     this.ui.showLoading();
-    this._startVideo();
+    this._startVideo().catch((err) => {
+      console.error("MindAR: failed to start", err);
+      this.ui.hideLoading();
+      this.el.emit("arError", {error: 'START_FAIL'});
+    });
   },
 
   switchTarget: function(targetIndex) {
@@ -47,13 +52,20 @@ AFRAME.registerSystem('mindar-image-system', {
   },
 
   stop: function() {
-    this.pause();
-    const tracks = this.video.srcObject.getTracks();
-    tracks.forEach(function(track) {
-      track.stop();
+    if (this.controller) {
+      this.controller.dispose();
+      this.controller = null;
+    }
+    if (this.video) {
+      this.video.removeEventListener('resize', this._onResize);
+      stopCameraStream(this.video);
+      this.video = null;
+    }
+    // nothing is tracked anymore: hide the targets (emits targetLost for the visible ones)
+    this.anchorEntities.forEach(({el}) => {
+      if (el.el.object3D.visible) el.updateWorldMatrix(null);
     });
-    this.video.remove();
-    this.controller.dispose();
+    this.ui.hideScanning();
   },
 
   pause: function(keepVideo=false) {
@@ -68,46 +80,43 @@ AFRAME.registerSystem('mindar-image-system', {
     this.controller.processVideo(this.video);
   },
 
-  _startVideo: function() {
-    this.video = document.createElement('video');
-
-    this.video.setAttribute('autoplay', '');
-    this.video.setAttribute('muted', '');
-    this.video.setAttribute('playsinline', '');
-    this.video.style.position = 'absolute'
-    this.video.style.top = '0px'
-    this.video.style.left = '0px'
-    this.video.style.zIndex = '-2'
-    this.container.appendChild(this.video);
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+  _startVideo: async function() {
+    if (!isCameraSupported()) {
       // TODO: show unsupported error
       this.el.emit("arError", {error: 'VIDEO_FAIL'});
       this.ui.showCompatibility();
       return;
     }
 
-    navigator.mediaDevices.getUserMedia({audio: false, video: {
-      facingMode: 'environment',
-    }}).then((stream) => {
-      this.video.addEventListener( 'loadedmetadata', () => {
-        //console.log("video ready...", this.video);
-        this.video.setAttribute('width', this.video.videoWidth);
-        this.video.setAttribute('height', this.video.videoHeight);
-        this._startAR();
-      });
-      this.video.srcObject = stream;
-    }).catch((err) => {
+    if (!this._onResize) {
+      this._onResize = this._resize.bind(this);
+      window.addEventListener('resize', this._onResize);
+    }
+
+    const video = createCameraVideo(this.container);
+    this.video = video;
+
+    try {
+      await startCameraStream(video, buildCameraConstraints({facingMode: 'environment'}), () => this.video !== video);
+    } catch (err) {
+      if (this.video !== video) return; // stop() was called while the camera was starting
       console.log("getUserMedia error", err);
+      stopCameraStream(video);
+      this.video = null;
       this.el.emit("arError", {error: 'VIDEO_FAIL'});
-    });
+      return;
+    }
+
+    // the video dimensions change after the window 'resize' event when a phone is rotated
+    video.addEventListener('resize', this._onResize);
+
+    await this._startAR();
   },
 
   _startAR: async function() {
     const video = this.video;
-    const container = this.container;
 
-    this.controller = new Controller({
+    const controller = new Controller({
       inputWidth: video.videoWidth,
       inputHeight: video.videoHeight,
       maxTrack: this.maxTrack, 
@@ -140,10 +149,12 @@ AFRAME.registerSystem('mindar-image-system', {
       }
     });
 
-    this._resize();
-    window.addEventListener('resize', this._resize.bind(this));
+    this.controller = controller;
 
-    const {dimensions: imageTargetDimensions} = await this.controller.addImageTargets(this.imageTargetSrc);
+    this._resize();
+
+    const {dimensions: imageTargetDimensions} = await controller.addImageTargets(this.imageTargetSrc);
+    if (this.controller !== controller) return; // stopped while loading
 
     for (let i = 0; i < this.anchorEntities.length; i++) {
       const {el, targetIndex} = this.anchorEntities[i];
@@ -152,17 +163,19 @@ AFRAME.registerSystem('mindar-image-system', {
       }
     }
 
-    await this.controller.dummyRun(this.video);
+    await controller.dummyRun(video);
+    if (this.controller !== controller) return;
     this.el.emit("arReady");
     this.ui.hideLoading();
     this.ui.showScanning();
 
-    this.controller.processVideo(this.video);
+    controller.processVideo(video);
   },
 
   _resize: function() {
     const video = this.video;
     const container = this.container;
+    if (!video || !this.controller) return;
 
     let vw, vh; // display css width, height
     const videoRatio = video.videoWidth / video.videoHeight;
@@ -239,7 +252,7 @@ AFRAME.registerComponent('mindar-image', {
   },  
   remove: function () {
     const arSystem = this.el.sceneEl.systems['mindar-image-system'];
-    arSystem.stop();
+    if (arSystem) arSystem.stop();
   }
 });
 

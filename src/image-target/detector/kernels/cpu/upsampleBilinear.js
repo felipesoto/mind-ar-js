@@ -34,7 +34,7 @@ function getProgram(targetImage) {
 }
 
 export const upsampleBilinear = (args) => {
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const { image, targetImage } = args.inputs;
  
     /** @type {MathBackendCPU} */

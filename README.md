@@ -13,6 +13,21 @@ MindAR is a web augmented reality library. Highlighted features include:
 
 :star: Developer friendly. Easy to setup. With AFRAME extension, you can create an app with only 10 lines of codes
 
+# About this fork (v1.3.0)
+
+This fork continues from MindAR v1.2.5 and brings the project up to date with current browsers, libraries and tooling:
+
+- **Current dependencies**: Vite 8, three.js r187 (peer dependency, r160 or newer), A-Frame 1.8, MediaPipe Tasks Vision 1.2.3, TensorFlow.js 4.22 (core + webgl backend only). `npm audit` reports no vulnerabilities.
+- **Smaller downloads**: the image tracking bundle is 65% smaller (`mindar-image-aframe.prod.js`: 1.76 MB → 0.62 MB, 160 kB gzipped).
+- **Better performance on phones**: one processing pass per camera frame (`requestVideoFrameCallback`) instead of one per display refresh, MediaPipe in video mode, render resolution capped at 2x device pixel ratio.
+- **Stability**: fixed memory leaks (gpu tensors, OpenCV matrices allocated on every face tracking frame, web workers and MediaPipe graphs left behind by `stop()`), more reliable camera start on iOS, `stop()` / `start()` / `switchCamera()` can be called repeatedly.
+- **Automated tests**: end-to-end tests of the production build with a simulated camera, on Chromium, Firefox and WebKit.
+
+See [CHANGELOG.md](CHANGELOG.md) for the complete list, including the (few) breaking changes.
+
+The documentation of the original project still applies: https://hiukim.github.io/mind-ar-js-doc
+
+
 # Fund Raising
 
 MindAR is the only actively maintained web AR SDK which offer comparable features to commercial alternatives. This library is currently maintained by me as an individual developer. To raise fund for continuous development and to provide timely supports and responses to issues, here is a list of related projects/ services that you can support.
@@ -137,21 +152,29 @@ Learn how to build the Basic example above in 5 minutes with a plain text editor
 
 Quick Start Guide: https://hiukim.github.io/mind-ar-js-doc/quick-start/overview
 
+Build the library first (`npm install` and `npm run build`, see the Development Guide below), and host the `dist` folder together with your page.
+
+#### Requirements
+
+- The page must be served over **https** (or from `localhost`): browsers only give camera access to secure contexts.
+- A browser with WebGL and ES2022 support: Safari / iOS 16.4+, Chrome / Edge 111+, Firefox 114+ (browsers released since early 2023).
+
+#### A-Frame
+
 To give you a quick idea, this is the complete source code for the Basic example. It's static HTML page, you can host it anywhere.
 
-```
+```html
 <html>
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script src="https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.1.4/dist/mindar-image.prod.js"></script>
-    <script src="https://aframe.io/releases/1.2.0/aframe.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.1.4/dist/mindar-image-aframe.prod.js"></script>
+    <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+    <script src="./dist/mindar-image-aframe.prod.js"></script>
   </head>
   <body>
-    <a-scene mindar-image="imageTargetSrc: https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.1.4/examples/image-tracking/assets/card-example/card.mind;" color-space="sRGB" renderer="colorManagement: true, physicallyCorrectLights" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+    <a-scene mindar-image="imageTargetSrc: ./examples/image-tracking/assets/card-example/card.mind;" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
       <a-assets>
-        <img id="card" src="https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.1.4/examples/image-tracking/assets/card-example/card.png" />
-        <a-asset-item id="avatarModel" src="https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.1.4/examples/image-tracking/assets/card-example/softmind/scene.gltf"></a-asset-item>
+        <img id="card" src="./examples/image-tracking/assets/card-example/card.png" />
+        <a-asset-item id="avatarModel" src="./examples/image-tracking/assets/card-example/softmind/scene.gltf"></a-asset-item>
       </a-assets>
 
       <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
@@ -163,6 +186,73 @@ To give you a quick idea, this is the complete source code for the Basic example
   </body>
 </html>
 ```
+
+For face tracking, use `./dist/mindar-face-aframe.prod.js` and the `mindar-face` components in the same way.
+
+#### three.js
+
+The three.js builds are ES modules, and three.js itself is a peer dependency (r160 or newer) that your application provides. Without a bundler, use an import map:
+
+```html
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+    }
+  }
+</script>
+<script type="module">
+  import * as THREE from 'three';
+  import {MindARThree} from './dist/mindar-image-three.prod.js';
+
+  const mindarThree = new MindARThree({
+    container: document.querySelector('#container'),
+    imageTargetSrc: './examples/image-tracking/assets/card-example/card.mind',
+  });
+  const {renderer, scene, camera} = mindarThree;
+
+  const anchor = mindarThree.addAnchor(0);
+  anchor.group.add(new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 0.55),
+    new THREE.MeshBasicMaterial({color: 0x00ffff, transparent: true, opacity: 0.5})
+  ));
+
+  await mindarThree.start();
+  renderer.setAnimationLoop(() => renderer.render(scene, camera));
+</script>
+```
+
+With a bundler (Vite, webpack, ...), install the package and import it by name. This fork is not published to npm: create a tarball with `npm run build` and `npm pack`, then `npm install ./mind-ar-1.3.0.tgz three` in your project.
+
+```js
+import {MindARThree} from 'mind-ar/image-three';   // image tracking
+import {MindARThree} from 'mind-ar/face-three';    // face tracking
+import {Controller, Compiler} from 'mind-ar/image'; // image tracking core, without three.js
+import {Controller} from 'mind-ar/face';            // face tracking core, without three.js
+```
+
+The previous import paths (`mind-ar/dist/mindar-image-three.prod.js`, `mind-ar/src/...`) keep working.
+
+#### Performance on phones
+
+- The renderer pixel ratio is capped at 2 (many phones have 3x screens or more, which is very expensive to render for little visual gain). Call `mindarThree.renderer.setPixelRatio(...)` after creating `MindARThree` to change it.
+- Always call `stop()` when leaving the AR view of a single page application: it stops the camera and releases the resources of the tracker (gpu memory, web worker, video element).
+- Image targets with rich detail and contrast are found faster and tracked more reliably. Test your targets with the compiler tool below.
+
+#### Self-hosting the face tracking model
+
+Face tracking downloads the MediaPipe runtime (wasm) and model from public CDNs by default (`cdn.jsdelivr.net` and `storage.googleapis.com`). To serve them from your own domain, copy `node_modules/@mediapipe/tasks-vision/wasm` and the [face_landmarker.task](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) model to your server, and pass their locations:
+
+```js
+new MindARThree({container, wasmPath: '/mediapipe/wasm', modelPath: '/mediapipe/face_landmarker.task'});
+```
+
+```html
+<a-scene mindar-face="wasmPath: /mediapipe/wasm; modelPath: /mediapipe/face_landmarker.task" ...>
+```
+
+The wasm files must come from the same `@mediapipe/tasks-vision` version the library was built with (1.2.3).
 
 # Target Images Compiler
 You can compile your own target images right on the browser using this friendly Compiler tools. If you don't know what it is, go through the Quick Start guide 
@@ -193,24 +283,65 @@ Whatever you can think of. It's an opensource web AR framework for everyone!
 
 1. `/src` folder contains majority of the source code
 2. `/examples` folder contains examples to test out during development
+3. `/testing/e2e` folder contains the automated end-to-end tests
+
+#### Setup
+
+Node.js 20.19+ or 22.12+ is required (for Vite 8).
+
+```
+npm install
+```
 
 #### To create a production build
 
-run `> npm run build`. the build will be generated in `dist` folder
+run `> npm run build`. the build will be generated in `dist` folder:
+
+| file | format | usage |
+| --- | --- | --- |
+| `mindar-image-aframe.prod.js`, `mindar-face-aframe.prod.js` | classic script, everything bundled | `<script src>` after A-Frame |
+| `mindar-image-three.prod.js`, `mindar-face-three.prod.js` | ES module, three.js external | three.js applications |
+| `mindar-image.prod.js`, `mindar-face.prod.js` | ES module | core only (controller, compiler), bring your own renderer |
 
 #### For development
 
-To develop threeJS version, run `> npm run watch`. This will observe the file changes in `src` folder and continuously build the artefacts in `dist-dev`.
+run `> npm run dev`. This starts the Vite development server on **https** (camera access requires a secure context) with a self-signed certificate, also reachable from other devices in your network. Open the printed url (e.g. `https://localhost:5173`), accept the certificate warning, and pick an example. The examples load the code directly from `src`, and reload when you change it.
 
-To develop AFRAME version, you will need to run `>npm run build-dev` everytime you make changes. The `--watch` parameter currently failed to automatically generate `mindar-XXX-aframe.js`. 
+To test on a phone, connect it to the same network and open the `Network` url printed by the server (e.g. `https://192.168.1.10:5173`).
 
-All the examples in the `examples` folder is configured to use this development build, so you can open those examples in browser to start debugging or development.
+`> npm run build-dev` creates an unminified build with source maps in `dist-dev`. `> npm run watch` does the same and rebuilds the ES module builds on every change (the A-Frame builds are only built once, when the command starts).
 
-The examples should run in desktop browser and they are just html files, so it's easy to start development. However, because it requires camera access, so you need a webcam. Also, you need to run the html file with some localhost web server. Simply opening the files won't work.
+The examples need a webcam. To work without one, see the simulated camera of the end-to-end tests below.
 
-For example, you can install this chrome plugin to start a local server: `https://chrome.google.com/webstore/detail/web-server-for-chrome/ofhbbkphhbklhfoeikjpcbhemlocgigb?hl=en`
+#### Tests
 
-You most likely would want to test on mobile device as well. In that case, it's better if you could setup your development environment to be able to share your localhost webserver to your mobile devices. If you have difficulties doing that, perhaps behind a firewall, then you could use something like `ngrok` (https://ngrok.com/) to tunnel the request. But this is not an ideal solution, because the development build of MindAR is not small (>10Mb), and tunneling with free version of `ngrok` could be slow.
+run `> npm run build` and then `> npm run test:e2e`. Docker is required.
+
+The tests open the production build in real browsers (Playwright, inside a container), replace the camera with a video stream of a target image or a face, and check the complete pipeline: target compilation, detection, tracking, anchors, `stop()` / `start()` cycles and gpu memory leaks.
+
+By default the tests run on Chromium and Firefox. Other options are set through environment variables:
+
+```
+BROWSERS=chromium,firefox,webkit npm run test:e2e      # bash
+$env:BROWSERS="chromium,firefox,webkit"; npm run test:e2e   # powershell
+```
+
+`PAGES` selects the test pages (e.g. `image-three,face-aframe`), `VERBOSE=1` prints the browser console.
+
+WebKit (the engine of Safari) is supported, but its Linux build does not always deliver the frames of the simulated camera. A failed page is retried once; if a WebKit page still fails with a video that never became ready, run it again. This only affects the simulated camera, and is no replacement for a test on a real iPhone.
+
+The same test pages can be opened by hand, also on a phone and without https, since they don't use the real camera:
+
+```
+node testing/e2e/serve.mjs 8080
+```
+
+and open `http://<your ip>:8080/testing/e2e/pages/image-three.html` (or `image-aframe`, `face-three`, `face-aframe`, `image-compiler`).
+
+#### Compiling targets in node.js
+
+Image targets can be compiled without a browser with `OfflineCompiler` (see `examples/nodejs/createImageTargetLibrary.js`). This needs the optional [canvas](https://www.npmjs.com/package/canvas) package: `npm install canvas`.
+
 
 #### webgl backend
 This library utilize tensorflowjs (https://github.com/tensorflow/tfjs) for webgl backend. Yes, tensorflow is a machine learning library, but we didn't use it for machine learning! :) Tensorflowjs has a very solid webgl engine which allows us to write general purpose GPU application (in this case, our AR application). 

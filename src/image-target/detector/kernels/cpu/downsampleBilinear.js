@@ -1,7 +1,7 @@
 import * as FakeShader from './fakeShader.js';
 
 export const downsampleBilinear = (args) => {
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const x = args.inputs.image;
     /** @type {MathBackendCPU} */
     const backend = args.backend;

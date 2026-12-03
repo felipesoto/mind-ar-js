@@ -1,4 +1,4 @@
-import {tensor} from '@tensorflow/tfjs'
+import {tensor} from '@tensorflow/tfjs-core'
 import * as FakeShader from './fakeShader.js';
 
 function GetProgram(numDogPyramidImages, extremasListLength) {
@@ -54,7 +54,7 @@ function clamp(n, min, max) {
 
 
 export const computeLocalization = (args) => {
-	/** @type {import('@tensorflow/tfjs').TensorInfo} */
+	/** @type {import('@tensorflow/tfjs-core').TensorInfo} */
 	const { prunedExtremasList, dogPyramidImagesT } = args.inputs;
 	/** @type {MathBackendCPU} */
 	const backend = args.backend;

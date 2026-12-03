@@ -1,4 +1,4 @@
-import {engine} from '@tensorflow/tfjs';
+import {engine} from '@tensorflow/tfjs-core';
 
 const FREAK_EXPANSION_FACTOR = 7.0;
 

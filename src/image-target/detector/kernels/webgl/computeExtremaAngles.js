@@ -66,7 +66,7 @@ function GetProgram(histograms){
 }
 
 export const computeExtremaAngles=(args)=>{
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const {histograms} = args.inputs;
     /** @type {MathBackendWebGL} */
     const backend = args.backend;

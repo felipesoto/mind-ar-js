@@ -1,4 +1,4 @@
-import {MathBackendWebGL} from '@tensorflow/tfjs-backend-webgl';
+/** @typedef {import('@tensorflow/tfjs-backend-webgl').MathBackendWebGL} MathBackendWebGL */
 
 const cache={};
 function GetProgram(image,targetImage){
@@ -44,7 +44,7 @@ function GetProgram(image,targetImage){
 }
 
 export const upsampleBilinear =(args)=>{
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const {image,targetImage} = args.inputs;
 
     

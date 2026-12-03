@@ -1,4 +1,5 @@
-import { registerKernel } from '@tensorflow/tfjs';
+import '@tensorflow/tfjs-backend-cpu';
+import { registerKernel } from '@tensorflow/tfjs-core';
 import { binomialFilterConfig } from './binomialFilter.js';
 import { buildExtremasConfig } from './buildExtremas.js';
 import { computeExtremaAnglesConfig } from './computeExtremaAngles.js';

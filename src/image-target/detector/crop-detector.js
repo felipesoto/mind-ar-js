@@ -1,4 +1,4 @@
-import * as tf from '@tensorflow/tfjs';
+import * as tf from '@tensorflow/tfjs-core';
 import {Detector} from './detector.js';
 import {buildModelViewProjectionTransform, computeScreenCoordiate} from '../estimation/utils.js';
 
@@ -17,6 +17,10 @@ class CropDetector {
 
     this.kernelCaches = {};
     this.lastRandomIndex = 4;
+  }
+
+  dispose() {
+    this.detector.dispose();
   }
 
   detect(inputImageT) { // crop center
@@ -49,7 +53,7 @@ class CropDetector {
   }
 
   _detect(inputImageT, startX, startY) {
-    const cropInputImageT = inputImageT.slice([startY, startX], [this.cropSize, this.cropSize]);
+    const cropInputImageT = tf.slice(inputImageT, [startY, startX], [this.cropSize, this.cropSize]);
     const {featurePoints, debugExtra} = this.detector.detect(cropInputImageT);
     featurePoints.forEach((p) => {
       p.x += startX;

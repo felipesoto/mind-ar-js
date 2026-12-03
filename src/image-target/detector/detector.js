@@ -1,6 +1,8 @@
 // result should be similar to previou
+// note: only the functional tf api (tf.sub(a, b), not a.sub(b)) is used. The tensor methods are registered
+//   through side-effect imports, which bundlers may tree-shake away.
 // improve freka descriptors computation 
-import * as tf from '@tensorflow/tfjs';
+import * as tf from '@tensorflow/tfjs-core';
 import { FREAKPOINTS } from './freak.js';
 import './kernels/webgl/index.js';
 const PYRAMID_MIN_SIZE = 8;
@@ -41,6 +43,14 @@ class Detector {
 
 		this.tensorCaches = {};
 		this.kernelCaches = {};
+	}
+
+	// release the cached tensors
+	dispose() {
+		Object.values(this.tensorCaches).forEach((cache) => {
+			Object.values(cache).forEach((t) => t.dispose());
+		});
+		this.tensorCaches = {};
 	}
 
 	// used in compiler
@@ -191,12 +201,14 @@ class Detector {
 					in2Arr.push(k2);
 				}
 			}
-			const in1 = tf.tensor(in1Arr, [in1Arr.length]).cast('int32');
-			const in2 = tf.tensor(in2Arr, [in2Arr.length]).cast('int32');
-
-			this.tensorCaches.computeFreakDescriptors = {
-				positionT: tf.keep(tf.stack([in1, in2], 1))
-			}
+			// tidy: the intermediate tensors must not outlive this block
+			this.tensorCaches.computeFreakDescriptors = tf.tidy(() => {
+				const in1 = tf.cast(tf.tensor(in1Arr, [in1Arr.length]), 'int32');
+				const in2 = tf.cast(tf.tensor(in2Arr, [in2Arr.length]), 'int32');
+				return {
+					positionT: tf.keep(tf.stack([in1, in2], 1))
+				};
+			});
 		}
 		const { positionT } = this.tensorCaches.computeFreakDescriptors;
 
@@ -934,7 +946,7 @@ class Detector {
 	 */
 	_differenceImageBinomial(image1, image2) {
 		return tf.tidy(() => {
-			return image1.sub(image2);
+			return tf.sub(image1, image2);
 		});
 	}
 

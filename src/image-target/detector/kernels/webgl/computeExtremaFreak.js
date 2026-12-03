@@ -77,7 +77,7 @@ function GetProgram(imageCount, prunedExtremas) {
 }
 
 export const computeExtremaFreak = (args) => {
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const { gaussianImagesT, prunedExtremas, prunedExtremasAngles, freakPointsT,pyramidImagesLength } = args.inputs;
     /** @type {MathBackendWebGL} */
     const backend = args.backend;

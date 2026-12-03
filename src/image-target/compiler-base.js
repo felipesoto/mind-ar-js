@@ -2,7 +2,7 @@ import { Detector } from './detector/detector.js';
 import { buildImageList, buildTrackingImageList } from './image-list.js';
 import { build as hierarchicalClusteringBuild } from './matching/hierarchical-clustering.js';
 import * as msgpack from '@msgpack/msgpack';
-import * as tf from '@tensorflow/tfjs';
+import * as tf from '@tensorflow/tfjs-core';
 
 // TODO: better compression method. now grey image saved in pixels, which could be larger than original image
 
@@ -129,7 +129,7 @@ const _extractMatchingFeatures = async (imageList, doneCallback) => {
     await tf.nextFrame();
     tf.tidy(() => {
       //const inputT = tf.tensor(image.data, [image.data.length]).reshape([image.height, image.width]);
-      const inputT = tf.tensor(image.data, [image.data.length], 'float32').reshape([image.height, image.width]);
+      const inputT = tf.reshape(tf.tensor(image.data, [image.data.length], 'float32'), [image.height, image.width]);
       //const ps = detector.detectImageData(image.data);
       const { featurePoints: ps } = detector.detect(inputT);
 
@@ -149,6 +149,7 @@ const _extractMatchingFeatures = async (imageList, doneCallback) => {
       });
       doneCallback(i);
     });
+    detector.dispose();
   }
   return keyframes;
 }

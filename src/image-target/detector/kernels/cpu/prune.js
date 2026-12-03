@@ -86,7 +86,7 @@ const pruneImpl=(vals,width,height)=>{
 }
 
 const prune=(args)=>{
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const x = args.inputs.x;
     /** @type {MathBackendCPU} */
     const cpuBackend = args.backend;

@@ -33,7 +33,7 @@ function GetProgram(image){
 
 
 export const downsampleBilinear =(args)=>{
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const image = args.inputs.image;
     /** @type {MathBackendWebGL} */
     const backend = args.backend;

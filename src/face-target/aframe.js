@@ -1,5 +1,6 @@
 //const {Controller, UI} = window.MINDAR.FACE;
 import {Controller,UI} from './index.js'
+import {isCameraSupported, createCameraVideo, buildCameraConstraints, startCameraStream, stopCameraStream} from '../libs/camera.js';
 const THREE = AFRAME.THREE;
 const needsDOMRefresh=document.readyState === 'complete'||document.readyState=='interactive';
 //console.log("Registering custom AFRAME stuff. Needs Refresh:",needsDOMRefresh,document.readyState);
@@ -15,11 +16,13 @@ AFRAME.registerSystem('mindar-face-system', {
     this.faceMeshEntities = [];
   },
 
-  setup: function({showStats, uiLoading, uiScanning, uiError, filterMinCF, filterBeta, disableFaceMirror}) {
+  setup: function({showStats, uiLoading, uiScanning, uiError, filterMinCF, filterBeta, disableFaceMirror, wasmPath, modelPath}) {
     this.ui = new UI({uiLoading, uiScanning, uiError});
     this.filterMinCF = filterMinCF;
     this.filterBeta = filterBeta;
     this.disableFaceMirror = disableFaceMirror;
+    this.wasmPath = wasmPath;
+    this.modelPath = modelPath;
     this.showStats = showStats;
   },
 
@@ -44,16 +47,30 @@ AFRAME.registerSystem('mindar-face-system', {
     }
 
     //this.__startVideo();
-    this._startVideo();
+    this._startVideo().catch((err) => {
+      console.error("MindAR: failed to start", err);
+      this.ui.hideLoading();
+      this.el.emit("arError", {error: 'START_FAIL'});
+    });
   },
 
   stop: function() {
-    this.pause();
-    const tracks = this.video.srcObject.getTracks();
-    tracks.forEach(function(track) {
-      track.stop();
-    });
-    this.video.remove();
+    if (this.controller) {
+      this.controller.dispose();
+      this.controller = null;
+    }
+    if (this.video) {
+      this.video.removeEventListener('resize', this._onResize);
+      stopCameraStream(this.video);
+      this.video = null;
+    }
+    // nothing is tracked anymore
+    this.anchorEntities.forEach(({el}) => el.updateVisibility(false));
+    this.faceMeshEntities.forEach(({el}) => el.updateVisibility(false));
+    if (this.lastHasFace) {
+      this.lastHasFace = false;
+      this.el.emit("targetLost");
+    }
   },
 
   switchCamera: function() {
@@ -94,39 +111,41 @@ AFRAME.registerSystem('mindar-face-system', {
     this.container.appendChild(this.video);
   },
 
-  _startVideo: function() {
-    this.video = document.createElement('video');
-
-    this.video.setAttribute('autoplay', '');
-    this.video.setAttribute('muted', '');
-    this.video.setAttribute('playsinline', '');
-    this.video.style.position = 'absolute'
-    this.video.style.top = '0px'
-    this.video.style.left = '0px'
-    this.video.style.zIndex = '-2'
-    this.container.appendChild(this.video);
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+  _startVideo: async function() {
+    if (!isCameraSupported()) {
       this.el.emit("arError", {error: 'VIDEO_FAIL'});
       this.ui.showCompatibility();
       return;
     }
 
-    navigator.mediaDevices.getUserMedia({audio: false, video: {
-      facingMode: (this.shouldFaceUser? 'user': 'environment'),
-    }}).then((stream) => {
-      this.video.addEventListener( 'loadedmetadata', async () => {
-        this.video.setAttribute('width', this.video.videoWidth);
-        this.video.setAttribute('height', this.video.videoHeight);
-        await this._setupAR();
-	this._processVideo();
-	this.ui.hideLoading();
-      });
-      this.video.srcObject = stream;
-    }).catch((err) => {
+    if (!this._onResize) {
+      this._onResize = this._resize.bind(this);
+      window.addEventListener('resize', this._onResize);
+    }
+
+    const video = createCameraVideo(this.container);
+    this.video = video;
+
+    try {
+      await startCameraStream(video, buildCameraConstraints({
+        facingMode: (this.shouldFaceUser? 'user': 'environment'),
+      }), () => this.video !== video);
+    } catch (err) {
+      if (this.video !== video) return; // stop() was called while the camera was starting
       console.log("getUserMedia error", err);
+      stopCameraStream(video);
+      this.video = null;
       this.el.emit("arError", {error: 'VIDEO_FAIL'});
-    });
+      return;
+    }
+
+    // the video dimensions change after the window 'resize' event when a phone is rotated
+    video.addEventListener('resize', this._onResize);
+
+    const ready = await this._setupAR();
+    if (!ready || this.video !== video) return;
+    this._processVideo();
+    this.ui.hideLoading();
   },
 
   _processVideo: function() {
@@ -166,29 +185,37 @@ AFRAME.registerSystem('mindar-face-system', {
   },
 
   _setupAR: async function() {
-    this.controller = new Controller({
+    const controller = new Controller({
       filterMinCF: this.filterMinCF,
       filterBeta: this.filterBeta,
+      wasmPath: this.wasmPath,
+      modelPath: this.modelPath,
     });
+    this.controller = controller;
     this._resize();
 
     const flipFace = this.shouldFaceUser && !this.disableFaceMirror;
 
-    await this.controller.setup(flipFace);
-    await this.controller.dummyRun(this.video);
+    await controller.setup(flipFace);
+    if (this.controller !== controller) { // stopped while loading
+      controller.dispose();
+      return false;
+    }
+    await controller.dummyRun(this.video);
 
     for (let i = 0; i < this.faceMeshEntities.length; i++) {
       this.faceMeshEntities[i].el.addFaceMesh(this.controller.createThreeFaceGeometry(THREE));
     }
 
     this._resize();
-    window.addEventListener('resize', this._resize.bind(this));
     this.el.emit("arReady");
+    return true;
   },
 
   _resize: function() {
     const video = this.video;
     const container = this.container;
+    if (!video || !this.controller) return;
 
     if (true) { // only needed if video dimension updated (e.g. when mobile orientation changes)
       this.video.setAttribute('width', this.video.videoWidth);
@@ -250,8 +277,11 @@ AFRAME.registerComponent('mindar-face', {
     uiError: {type: 'string', default: 'yes'},
     filterMinCF: {type: 'number', default: -1},
     filterBeta: {type: 'number', default: -1},
-    disableFaceMirror: {type: 'boolean', default: 'false'},
+    disableFaceMirror: {type: 'boolean', default: false},
     showStats: {type: 'boolean', default: false},
+    // optional urls to self-host the mediapipe wasm runtime (folder) and the face landmarker model (.task file)
+    wasmPath: {type: 'string', default: ''},
+    modelPath: {type: 'string', default: ''},
   },
 
   init: function() {
@@ -271,6 +301,8 @@ AFRAME.registerComponent('mindar-face', {
       filterBeta: this.data.filterBeta === -1? null: this.data.filterBeta,
       disableFaceMirror: this.data.disableFaceMirror,
       showStats: this.data.showStats,
+      wasmPath: this.data.wasmPath || null,
+      modelPath: this.data.modelPath || null,
     });
 
     if (this.data.autoStart) {

@@ -28,7 +28,7 @@ function smoothHistogramsImpl(histograms) {
 }
 
 export const smoothHistograms = (args) => {
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const { histograms } = args.inputs;
     /** @type {MathBackendCPU} */
     const backend = args.backend;

@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>e2e: face tracking + three.js (production build)</title>
+  <script type="importmap">
+    {"imports": {"three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/"}}
+  </script>
+  <style>
+    body { margin: 0; }
+    #container { width: 100vw; height: 100vh; position: relative; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div id="container"></div>
+  <script type="module">
+    import {installFakeCamera, pass, fail, waitFor, measureRate} from './fake-camera.js';
+    import * as THREE from 'three';
+    import {MindARThree} from '/dist/mindar-face-three.prod.js';
+
+    try {
+      await installFakeCamera('/examples/face-tracking/assets/face1.jpeg', {imageWidth: 480});
+
+      // the mediapipe wasm runtime is served by the test server (wasmPath), as in a self-hosted deployment.
+      // (face-aframe.html uses the default: the public CDN)
+      const mindarThree = new MindARThree({
+        container: document.querySelector('#container'),
+        wasmPath: '/node_modules/@mediapipe/tasks-vision/wasm',
+      });
+      const {renderer, scene, camera} = mindarThree;
+      const anchor = mindarThree.addAnchor(1);
+      anchor.group.add(new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 8), new THREE.MeshBasicMaterial({color: 0x00ffff})));
+      const faceMesh = mindarThree.addFaceMesh();
+      scene.add(faceMesh);
+
+      await mindarThree.start();
+      renderer.setAnimationLoop(() => renderer.render(scene, camera));
+
+      // count processed frames through estimate identity (a new object on every processed frame)
+      let frames = 0, last = null;
+      setInterval(() => {
+        const current = mindarThree.getLatestEstimate();
+        if (current && current !== last) { frames += 1; last = current; }
+      }, 4);
+
+      const checkEstimate = async () => {
+        const startFrames = frames;
+        await waitFor(() => frames >= startFrames + 5, {message: 'face found'});
+        const estimate = mindarThree.getLatestEstimate();
+        if (!estimate) throw new Error('face lost');
+        if (estimate.metricLandmarks.length !== 468) throw new Error(`unexpected landmarks: ${estimate.metricLandmarks.length}`);
+        if (!estimate.faceMatrix.every(Number.isFinite)) throw new Error('faceMatrix is not finite');
+        if (!(estimate.faceScale > 5 && estimate.faceScale < 30)) throw new Error(`unexpected faceScale: ${estimate.faceScale}`);
+        if (!estimate.blendshapes || estimate.blendshapes.categories.length < 50) throw new Error('missing blendshapes');
+        if (!anchor.group.visible || !faceMesh.visible) throw new Error('anchor / face mesh not visible');
+        return estimate;
+      };
+      const estimate = await checkEstimate();
+      const trackingFps = await measureRate(() => frames);
+
+      // stop() + start() must work again
+      mindarThree.stop();
+      if (document.querySelectorAll('video').length !== 0) throw new Error('video element not removed after stop()');
+      await mindarThree.start();
+      await checkEstimate();
+      mindarThree.stop();
+
+      pass({trackingFps, faceScale: Math.round(estimate.faceScale * 100) / 100});
+    } catch (e) {
+      fail(e);
+    }
+  </script>
+</body>
+</html>

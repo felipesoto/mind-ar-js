@@ -1,14 +1,20 @@
-import { Scene, WebGLRenderer, PerspectiveCamera, sRGBEncoding, Mesh, MeshStandardMaterial, Group } from "three";
+import { Scene, WebGLRenderer, PerspectiveCamera, SRGBColorSpace, Mesh, MeshStandardMaterial, Group } from "three";
 //import { CSS3DRenderer } from '../libs/CSS3DRenderer.js';
 import {CSS3DRenderer} from 'three/addons/renderers/CSS3DRenderer.js'
 import { Controller } from "./controller.js";
 import { UI } from "../ui/ui.js";
 import {BufferGeometry,BufferAttribute} from "three";
+import { isCameraSupported, createCameraVideo, buildCameraConstraints, startCameraStream, stopCameraStream } from "../libs/camera.js";
 const THREE={BufferGeometry,BufferAttribute};
+
+// Rendering above 2x device pixel ratio costs a lot of fill rate on phones (many are 3x or more)
+// for very little visual gain. Use renderer.setPixelRatio() after construction to override.
+const MAX_PIXEL_RATIO = 2;
 
 export class MindARThree {
   constructor({container, uiLoading="yes", uiScanning="yes", uiError="yes", filterMinCF=null, filterBeta=null,
     userDeviceId = null, environmentDeviceId = null, disableFaceMirror = false,
+    wasmPath = null, modelPath = null,
   }) {
     this.container = container;
     this.ui = new UI({ uiLoading, uiScanning, uiError });
@@ -16,14 +22,16 @@ export class MindARThree {
     this.controller = new Controller({
       filterMinCF: filterMinCF,
       filterBeta: filterBeta,
+      wasmPath,
+      modelPath,
     });
     this.disableFaceMirror = disableFaceMirror;
     this.scene = new Scene();
     this.cssScene = new Scene();
     this.renderer = new WebGLRenderer({ antialias: true, alpha: true });
     this.cssRenderer = new CSS3DRenderer({ antialias: true });
-    this.renderer.outputEncoding = sRGBEncoding;
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     this.camera = new PerspectiveCamera();
     this.userDeviceId = userDeviceId;
     this.environmentDeviceId = environmentDeviceId;
@@ -37,30 +45,49 @@ export class MindARThree {
     this.container.appendChild(this.cssRenderer.domElement);
 
     this.shouldFaceUser = true;
+    this.video = null;
 
-    window.addEventListener('resize', this._resize.bind(this));
+    this._onResize = this._resize.bind(this);
+    window.addEventListener('resize', this._onResize);
   }
 
   async start() {
     this.ui.showLoading();
-    await this._startVideo();
-    await this._startAR();
-    this.ui.hideLoading();
+    try {
+      await this._startVideo();
+      await this._startAR();
+    } finally {
+      this.ui.hideLoading();
+    }
   }
 
   stop() {
-    const tracks = this.video.srcObject.getTracks();
-    tracks.forEach(function (track) {
-      track.stop();
-    });
-    this.video.remove();
     this.controller.stopProcessVideo();
+    this.latestEstimate = null;
+    // nothing is tracked anymore
+    this.anchors.forEach((anchor) => {
+      if (anchor.css) {
+        anchor.group.children.forEach((obj) => {
+          obj.element.style.visibility = "hidden";
+        });
+      } else {
+        anchor.group.visible = false;
+      }
+    });
+    this.faceMeshes.forEach((faceMesh) => {
+      faceMesh.visible = false;
+    });
+    if (this.video) {
+      this.video.removeEventListener('resize', this._onResize);
+      stopCameraStream(this.video);
+      this.video = null;
+    }
   }
 
   switchCamera() {
     this.shouldFaceUser = !this.shouldFaceUser;
     this.stop();
-    this.start();
+    return this.start();
   }
 
   addFaceMesh() {
@@ -94,116 +121,90 @@ export class MindARThree {
     return this.latestEstimate;
   }
 
-  _startVideo() {
-    return new Promise((resolve, reject) => {
-      this.video = document.createElement('video');
+  async _startVideo() {
+    if (!isCameraSupported()) {
+      this.ui.showCompatibility();
+      throw new Error("MindAR: camera access (getUserMedia) is not available. A secure context (https) is required.");
+    }
 
-      this.video.setAttribute('autoplay', '');
-      this.video.setAttribute('muted', '');
-      this.video.setAttribute('playsinline', '');
-      this.video.style.position = 'absolute'
-      this.video.style.top = '0px'
-      this.video.style.left = '0px'
-      this.video.style.zIndex = '-2'
-      this.container.appendChild(this.video);
+    const video = createCameraVideo(this.container);
+    this.video = video;
 
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        this.ui.showCompatibility();
-        reject();
-        return;
-      }
+    const constraints = buildCameraConstraints(this.shouldFaceUser
+      ? {facingMode: 'user', deviceId: this.userDeviceId}
+      : {facingMode: 'environment', deviceId: this.environmentDeviceId});
 
-      const constraints = {
-        audio: false,
-        video: {}
-      };
-      if (this.shouldFaceUser) {
-        if (this.userDeviceId) {
-          constraints.video.deviceId = { exact: this.userDeviceId };
-        } else {
-          constraints.video.facingMode = 'user';
-        }
-      } else {
-        if (this.environmentDeviceId) {
-          constraints.video.deviceId = { exact: this.environmentDeviceId };
-        } else {
-          constraints.video.facingMode = 'environment';
-        }
-      }
-
-      navigator.mediaDevices.getUserMedia(constraints).then((stream) => {
-        this.video.addEventListener('loadedmetadata', () => {
-          this.video.setAttribute('width', this.video.videoWidth);
-          this.video.setAttribute('height', this.video.videoHeight);
-          resolve();
-        });
-        this.video.srcObject = stream;
-      }).catch((err) => {
+    try {
+      await startCameraStream(video, constraints, () => this.video !== video);
+    } catch (err) {
+      if (this.video === video) { // otherwise: stop() was called while the camera was starting
         console.log("getUserMedia error", err);
-        reject();
-      });
-    });
+        stopCameraStream(video);
+        this.video = null;
+      }
+      throw err;
+    }
+
+    // the video dimensions change after the window 'resize' event when a phone is rotated
+    video.addEventListener('resize', this._onResize);
   }
 
-  _startAR() {
-    return new Promise(async (resolve, reject) => {
-      const video = this.video;
-      const container = this.container;
+  async _startAR() {
+    const video = this.video;
 
-      this.controller.onUpdate = ({ hasFace, estimateResult }) => {
+    this.controller.onUpdate = ({ hasFace, estimateResult }) => {
+      for (let i = 0; i < this.anchors.length; i++) {
+        if (this.anchors[i].css) {
+          this.anchors[i].group.children.forEach((obj) => {
+            obj.element.style.visibility = hasFace ? "visible" : "hidden";
+          });
+        } else {
+          this.anchors[i].group.visible = hasFace;
+        }
+      }
+      for (let i = 0; i < this.faceMeshes.length; i++) {
+        this.faceMeshes[i].visible = hasFace;
+      }
+
+      if (hasFace) {
+        const { metricLandmarks, faceMatrix, faceScale, blendshapes} = estimateResult;
+        this.latestEstimate = estimateResult;
+
         for (let i = 0; i < this.anchors.length; i++) {
+          const landmarkIndex = this.anchors[i].landmarkIndex;
+          const landmarkMatrix = this.controller.getLandmarkMatrix(landmarkIndex);
+
           if (this.anchors[i].css) {
-            this.anchors[i].group.children.forEach((obj) => {
-              obj.element.style.visibility = hasFace ? "visible" : "hidden";
-            });
+            const cssScale = 0.001;
+
+            const scaledElements = [
+              cssScale * landmarkMatrix[0], cssScale * landmarkMatrix[1], landmarkMatrix[2], landmarkMatrix[3],
+              cssScale * landmarkMatrix[4], cssScale * landmarkMatrix[5], landmarkMatrix[6], landmarkMatrix[7],
+              cssScale * landmarkMatrix[8], cssScale * landmarkMatrix[9], landmarkMatrix[10], landmarkMatrix[11],
+              cssScale * landmarkMatrix[12], cssScale * landmarkMatrix[13], landmarkMatrix[14], landmarkMatrix[15]
+            ]
+            this.anchors[i].group.matrix.set(...scaledElements);
           } else {
-            this.anchors[i].group.visible = hasFace;
+            this.anchors[i].group.matrix.set(...landmarkMatrix);
           }
         }
         for (let i = 0; i < this.faceMeshes.length; i++) {
-          this.faceMeshes[i].visible = hasFace;
+          this.faceMeshes[i].matrix.set(...faceMatrix);
         }
-
-        if (hasFace) {
-          const { metricLandmarks, faceMatrix, faceScale, blendshapes} = estimateResult;
-          this.latestEstimate = estimateResult;
-
-          for (let i = 0; i < this.anchors.length; i++) {
-            const landmarkIndex = this.anchors[i].landmarkIndex;
-            const landmarkMatrix = this.controller.getLandmarkMatrix(landmarkIndex);
-
-            if (this.anchors[i].css) {
-              const cssScale = 0.001;
-
-              const scaledElements = [
-                cssScale * landmarkMatrix[0], cssScale * landmarkMatrix[1], landmarkMatrix[2], landmarkMatrix[3],
-                cssScale * landmarkMatrix[4], cssScale * landmarkMatrix[5], landmarkMatrix[6], landmarkMatrix[7],
-                cssScale * landmarkMatrix[8], cssScale * landmarkMatrix[9], landmarkMatrix[10], landmarkMatrix[11],
-                cssScale * landmarkMatrix[12], cssScale * landmarkMatrix[13], landmarkMatrix[14], landmarkMatrix[15]
-              ]
-              this.anchors[i].group.matrix.set(...scaledElements);
-            } else {
-              this.anchors[i].group.matrix.set(...landmarkMatrix);
-            }
-          }
-          for (let i = 0; i < this.faceMeshes.length; i++) {
-            this.faceMeshes[i].matrix.set(...faceMatrix);
-          }
-        } else {
-          this.latestEstimate = null;
-        }
+      } else {
+        this.latestEstimate = null;
       }
-      this._resize();
+    }
+    this._resize();
 
-      const flipFace = this.shouldFaceUser && !this.disableFaceMirror;
+    const flipFace = this.shouldFaceUser && !this.disableFaceMirror;
 
-      await this.controller.setup(flipFace);
-      await this.controller.dummyRun(video);
+    await this.controller.setup(flipFace);
+    if (this.video !== video) return; // stopped while loading
+    await this.controller.dummyRun(video);
 
-      this._resize();
-      this.controller.processVideo(video);
-      resolve();
-    });
+    this._resize();
+    this.controller.processVideo(video);
   }
 
   _resize() {

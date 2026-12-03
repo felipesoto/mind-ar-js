@@ -1,4 +1,3 @@
-// TODO: delete opencv Mat
 // ref: https://github.com/google/mediapipe/blob/master/mediapipe/modules/face_geometry/libs/geometry_pipeline.cc#L72-L290
 //
 import {positions as canonicalMetricLandmarks, landmarkBasis} from "./face-data.js";
@@ -112,6 +111,10 @@ class Estimator {
       [invPoseTransformData[8], invPoseTransformData[9], invPoseTransformData[10], invPoseTransformData[11]],
       [invPoseTransformData[12], invPoseTransformData[13], invPoseTransformData[14], invPoseTransformData[15]],
     ];
+    // opencv Mats live in the wasm heap and are not garbage collected: they must be deleted explicitly,
+    // otherwise memory grows on every frame
+    poseTransformMatCV.delete();
+    invPoseTransformMatCV.delete();
 
     //const invPoseTransformMat = mlMatrix.inverse(new mlMatrix.Matrix(poseTransformMat)).data;
 
@@ -164,6 +167,14 @@ class Estimator {
       0, 0, 0, 1
     ];
     const faceScale = (newMetricLandmarks[rightMostLandmarkIndex][0] - newMetricLandmarks[leftMostLandmarkIndex][0]);
+
+    modelPointsMat.delete();
+    imagePointsMat.delete();
+    cameraMatrix.delete();
+    distCoeffs.delete();
+    rvecs.delete();
+    tvecs.delete();
+    rvecs2.delete();
 
     return {metricLandmarks: newMetricLandmarks, faceMatrix: m, faceScale};
   }
@@ -291,6 +302,10 @@ class Estimator {
 	}
       }
     }
+    designMatrixMat.delete();
+    wMat.delete();
+    uMat.delete();
+    vtMat.delete();
     return rotation;
   }
 

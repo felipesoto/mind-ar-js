@@ -1,0 +1,16 @@
+# End-to-end tests of the production build (run `npm run build` first).
+#
+#   npm run test:e2e
+#   BROWSERS=chromium,firefox,webkit npm run test:e2e
+services:
+  e2e:
+    build: .
+    ipc: host
+    environment:
+      - BROWSERS=${BROWSERS:-}
+      - PAGES=${PAGES:-}
+      - VERBOSE=${VERBOSE:-}
+      - TIMEOUT=${TIMEOUT:-}
+      - RETRIES=${RETRIES:-}
+    volumes:
+      - ../..:/repo:ro

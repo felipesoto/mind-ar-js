@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>e2e: image target compiler (production build)</title>
+</head>
+<body>
+  <script type="module">
+    import {pass, fail} from './fake-camera.js';
+    import {Compiler, Controller} from '/dist/mindar-image.prod.js';
+
+    const loadImage = async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return img;
+    };
+
+    // a camera frame showing the target head-on
+    const createFrame = (img, imageWidth) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 480;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#888';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const imageHeight = imageWidth * img.height / img.width;
+      ctx.drawImage(img, (canvas.width - imageWidth) / 2, (canvas.height - imageHeight) / 2, imageWidth, imageHeight);
+      return canvas;
+    };
+
+    const detectAndMatch = async (buffer, frame) => {
+      const controller = new Controller({inputWidth: frame.width, inputHeight: frame.height});
+      const {dimensions} = controller.addImageTargetsFromBuffer(buffer);
+      const {featurePoints} = await controller.detect(frame);
+      const {modelViewTransform} = await controller.match(featurePoints, 0);
+      controller.dispose();
+      return {dimensions, matched: !!modelViewTransform};
+    };
+
+    try {
+      const img = await loadImage('/examples/image-tracking/assets/card-example/card.png');
+      const frame = createFrame(img, 300);
+
+      // compile the target image in the browser
+      const compiler = new Compiler();
+      let lastProgress = 0;
+      const startTime = performance.now();
+      await compiler.compileImageTargets([img], (progress) => { lastProgress = progress; });
+      const compileSeconds = Math.round((performance.now() - startTime) / 100) / 10;
+      if (Math.round(lastProgress) !== 100) throw new Error(`unexpected compile progress: ${lastProgress}`);
+      const compiled = compiler.exportData();
+
+      // the freshly compiled target must be loadable and must match the frame
+      const fresh = await detectAndMatch(compiled, frame);
+      if (fresh.dimensions[0][0] !== img.width || fresh.dimensions[0][1] !== img.height) throw new Error(`unexpected dimensions: ${fresh.dimensions}`);
+      if (!fresh.matched) throw new Error('frame does not match the freshly compiled target');
+
+      // .mind files compiled with previous versions must keep working
+      const shipped = await (await fetch('/examples/image-tracking/assets/card-example/card.mind')).arrayBuffer();
+      const legacy = await detectAndMatch(shipped, frame);
+      if (!legacy.matched) throw new Error('frame does not match the existing card.mind');
+
+      pass({compileSeconds, compiledBytes: compiled.byteLength, shippedBytes: shipped.byteLength});
+    } catch (e) {
+      fail(e);
+    }
+  </script>
+</body>
+</html>

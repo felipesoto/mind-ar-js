@@ -1,5 +1,5 @@
 export const extremaReduction=(args)=>{
-    /** @type {import('@tensorflow/tfjs').TensorInfo[]} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo[]} */
     const {extremasResultT} = args.inputs;
     /** @type {MathBackendWebGL} */
 	const backend = args.backend;

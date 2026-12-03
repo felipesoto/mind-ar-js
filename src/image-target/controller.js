@@ -1,7 +1,6 @@
-import {memory,nextFrame} from '@tensorflow/tfjs';
-
-const tf = {memory,nextFrame};
+import {memory} from '@tensorflow/tfjs-core';
 import ControllerWorker  from "./controller.worker.js?worker&inline";
+import {nextFrame} from '../libs/next-frame.js';
 import {Tracker} from './tracker/tracker.js';
 import {CropDetector} from './detector/crop-detector.js';
 import {Compiler} from './compiler.js';
@@ -30,6 +29,8 @@ class Controller {
     this.onUpdate = onUpdate;
     this.debugMode = debugMode;
     this.processingVideo = false;
+    this.processingLoopId = 0; // identifies the active processing loop, so that a stale loop can never resume
+    this.tracker = null;
     this.interestedTargetIndex = -1;
     this.trackingStates = [];
 
@@ -68,17 +69,17 @@ class Controller {
   }
 
   showTFStats() {
-    console.log(tf.memory().numTensors);
-    console.table(tf.memory());
+    console.log(memory().numTensors);
+    console.table(memory());
   }
 
-  addImageTargets(fileURL) {
-    return new Promise(async (resolve, reject) => {
-      const content = await fetch(fileURL);
-      const buffer = await content.arrayBuffer();
-      const result = this.addImageTargetsFromBuffer(buffer);
-      resolve(result);
-    });
+  async addImageTargets(fileURL) {
+    const content = await fetch(fileURL);
+    if (!content.ok) {
+      throw new Error(`Failed to load image targets from '${fileURL}' (HTTP ${content.status})`);
+    }
+    const buffer = await content.arrayBuffer();
+    return this.addImageTargetsFromBuffer(buffer);
   }
 
   addImageTargetsFromBuffer(buffer) {
@@ -95,6 +96,7 @@ class Controller {
       dimensions.push([dataList[i].targetImage.width, dataList[i].targetImage.height]);
     }
 
+    if (this.tracker) this.tracker.dispose();
     this.tracker = new Tracker(dimensions, trackingDataList, this.projectionTransform, this.inputWidth, this.inputHeight, this.debugMode);
 
     this.worker.postMessage({
@@ -111,11 +113,24 @@ class Controller {
     return {dimensions: dimensions, matchingDataList, trackingDataList};
   }
 
+  // stop processing and release the worker and gpu resources. the controller cannot be used afterwards
   dispose() {
     this.stopProcessVideo();
-    this.worker.postMessage({
-      type: "dispose"
-    });
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+    // settle requests that the worker will never answer, so a frame in flight can finish cleanly
+    if (this.workerMatchDone) this.workerMatchDone({targetIndex: -1, modelViewTransform: null, debugExtra: null});
+    if (this.workerTrackDone) this.workerTrackDone({modelViewTransform: null});
+    this.workerMatchDone = null;
+    this.workerTrackDone = null;
+    if (this.tracker) {
+      this.tracker.dispose();
+      this.tracker = null;
+    }
+    this.cropDetector.dispose();
+    this.inputLoader.dispose();
   }
 
   // warm up gpu - build kernels is slow
@@ -165,114 +180,127 @@ class Controller {
     if (this.processingVideo) return;
 
     this.processingVideo = true;
+    const loopId = ++this.processingLoopId;
+    const isActive = () => this.processingVideo && this.processingLoopId === loopId;
 
     this.trackingStates = [];
     for (let i = 0; i < this.markerDimensions.length; i++) {
       this.trackingStates.push({
-	showing: false,
-	isTracking: false,
-	currentModelViewTransform: null,
-	trackCount: 0,
-	trackMiss: 0,
-	filter: new OneEuroFilter({minCutOff: this.filterMinCF, beta: this.filterBeta})
+        showing: false,
+        isTracking: false,
+        currentModelViewTransform: null,
+        trackCount: 0,
+        trackMiss: 0,
+        filter: new OneEuroFilter({minCutOff: this.filterMinCF, beta: this.filterBeta})
       });
-      //console.log("filterMinCF", this.filterMinCF, this.filterBeta);
     }
 
-    const startProcessing = async() => {
-      while (true) {
-	if (!this.processingVideo) break;
+    const processFrame = async () => {
+      const inputT = this.inputLoader.loadInput(input);
 
-	const inputT = this.inputLoader.loadInput(input);
+      try {
+        const nTracking = this.trackingStates.reduce((acc, s) => {
+          return acc + (!!s.isTracking? 1: 0);
+        }, 0);
 
-	const nTracking = this.trackingStates.reduce((acc, s) => {
-	  return acc + (!!s.isTracking? 1: 0);
-	}, 0);
+        // detect and match only if less then maxTrack
+        if (nTracking < this.maxTrack) {
+          const matchingIndexes = [];
+          for (let i = 0; i < this.trackingStates.length; i++) {
+            const trackingState = this.trackingStates[i];
+            if (trackingState.isTracking === true) continue;
+            if (this.interestedTargetIndex !== -1 && this.interestedTargetIndex !== i) continue;
 
-	// detect and match only if less then maxTrack
-	if (nTracking < this.maxTrack) {
+            matchingIndexes.push(i);
+          }
 
-	  const matchingIndexes = [];
-	  for (let i = 0; i < this.trackingStates.length; i++) {
-	    const trackingState = this.trackingStates[i];
-	    if (trackingState.isTracking === true) continue;
-	    if (this.interestedTargetIndex !== -1 && this.interestedTargetIndex !== i) continue;
+          const {targetIndex: matchedTargetIndex, modelViewTransform} = await this._detectAndMatch(inputT, matchingIndexes);
+          if (!isActive()) return;
 
-	    matchingIndexes.push(i);
-	  }
+          if (matchedTargetIndex !== -1) {
+            this.trackingStates[matchedTargetIndex].isTracking = true;
+            this.trackingStates[matchedTargetIndex].currentModelViewTransform = modelViewTransform;
+          }
+        }
 
-	  const {targetIndex: matchedTargetIndex, modelViewTransform} = await this._detectAndMatch(inputT, matchingIndexes);
+        // tracking update
+        for (let i = 0; i < this.trackingStates.length; i++) {
+          const trackingState = this.trackingStates[i];
 
-	  if (matchedTargetIndex !== -1) {
-	    this.trackingStates[matchedTargetIndex].isTracking = true;
-	    this.trackingStates[matchedTargetIndex].currentModelViewTransform = modelViewTransform;
-	  }
-	}
+          if (trackingState.isTracking) {
+            let modelViewTransform = await this._trackAndUpdate(inputT, trackingState.currentModelViewTransform, i);
+            if (!isActive()) return;
 
-	// tracking update
-	for (let i = 0; i < this.trackingStates.length; i++) {
-	  const trackingState = this.trackingStates[i];
+            if (modelViewTransform === null) {
+              trackingState.isTracking = false;
+            } else {
+              trackingState.currentModelViewTransform = modelViewTransform;
+            }
+          }
 
-	  if (trackingState.isTracking) {
-	    let modelViewTransform = await this._trackAndUpdate(inputT, trackingState.currentModelViewTransform, i);
-	    if (modelViewTransform === null) {
-	      trackingState.isTracking = false;
-	    } else {
-	      trackingState.currentModelViewTransform = modelViewTransform;
-	    }
-	  }
+          // if not showing, then show it once it reaches warmup number of frames
+          if (!trackingState.showing) {
+            if (trackingState.isTracking) {
+              trackingState.trackMiss = 0;
+              trackingState.trackCount += 1;
+              if (trackingState.trackCount > this.warmupTolerance) {
+                trackingState.showing = true;
+                trackingState.trackingMatrix = null;
+                trackingState.filter.reset();
+              }
+            }
+          }
 
-	  // if not showing, then show it once it reaches warmup number of frames
-	  if (!trackingState.showing) {
-	    if (trackingState.isTracking) {
-	      trackingState.trackMiss = 0;
-	      trackingState.trackCount += 1;
-	      if (trackingState.trackCount > this.warmupTolerance) {
-		trackingState.showing = true;
-		trackingState.trackingMatrix = null;
-		trackingState.filter.reset();
-	      }
-	    }
-	  }
-	  
-	  // if showing, then count miss, and hide it when reaches tolerance
-	  if (trackingState.showing) {
-	    if (!trackingState.isTracking) {
-	      trackingState.trackCount = 0;
-	      trackingState.trackMiss += 1;
+          // if showing, then count miss, and hide it when reaches tolerance
+          if (trackingState.showing) {
+            if (!trackingState.isTracking) {
+              trackingState.trackCount = 0;
+              trackingState.trackMiss += 1;
 
-	      if (trackingState.trackMiss > this.missTolerance) {
-		trackingState.showing = false;
-		trackingState.trackingMatrix = null;
-		this.onUpdate && this.onUpdate({type: 'updateMatrix', targetIndex: i, worldMatrix: null});
-	      }
-	    } else {
-	      trackingState.trackMiss = 0;
-	    }
-	  }
-	  
-	  // if showing, then call onUpdate, with world matrix
-	  if (trackingState.showing) {
-	    const worldMatrix = this._glModelViewMatrix(trackingState.currentModelViewTransform, i);
-	    trackingState.trackingMatrix = trackingState.filter.filter(Date.now(), worldMatrix);
+              if (trackingState.trackMiss > this.missTolerance) {
+                trackingState.showing = false;
+                trackingState.trackingMatrix = null;
+                this.onUpdate && this.onUpdate({type: 'updateMatrix', targetIndex: i, worldMatrix: null});
+              }
+            } else {
+              trackingState.trackMiss = 0;
+            }
+          }
 
-	    let clone = [];
-	    for (let j = 0; j < trackingState.trackingMatrix.length; j++) {
-	      clone[j] = trackingState.trackingMatrix[j];
-	    }
+          // if showing, then call onUpdate, with world matrix
+          if (trackingState.showing) {
+            const worldMatrix = this._glModelViewMatrix(trackingState.currentModelViewTransform, i);
+            trackingState.trackingMatrix = trackingState.filter.filter(Date.now(), worldMatrix);
 
-      const isInputRotated = input.width === this.inputHeight && input.height === this.inputWidth;
-      if (isInputRotated) {
-        clone = this.getRotatedZ90Matrix(clone);
+            let clone = [];
+            for (let j = 0; j < trackingState.trackingMatrix.length; j++) {
+              clone[j] = trackingState.trackingMatrix[j];
+            }
+
+            const isInputRotated = input.width === this.inputHeight && input.height === this.inputWidth;
+            if (isInputRotated) {
+              clone = this.getRotatedZ90Matrix(clone);
+            }
+
+            this.onUpdate && this.onUpdate({type: 'updateMatrix', targetIndex: i, worldMatrix: clone});
+          }
+        }
+      } finally {
+        inputT.dispose();
       }
+      this.onUpdate && this.onUpdate({type: 'processDone'});
+    }
 
-	    this.onUpdate && this.onUpdate({type: 'updateMatrix', targetIndex: i, worldMatrix: clone});
-	  }
-	}
-
-	inputT.dispose();
-        this.onUpdate && this.onUpdate({type: 'processDone'});
-	await tf.nextFrame();
+    const startProcessing = async () => {
+      while (isActive()) {
+        try {
+          await processFrame();
+        } catch (e) {
+          if (!isActive()) break; // controller was stopped/disposed in the middle of a frame
+          console.error("MindAR: failed to process frame", e);
+        }
+        if (!isActive()) break;
+        await nextFrame(input);
       }
     }
     startProcessing();
@@ -308,7 +336,8 @@ class Controller {
   }
 
   _workerMatch(featurePoints, targetIndexes) {
-    return new Promise(async (resolve, reject) => {
+    return new Promise((resolve, reject) => {
+      if (!this.worker) return reject(new Error('controller disposed'));
       this.workerMatchDone = (data) => {
         resolve({targetIndex: data.targetIndex, modelViewTransform: data.modelViewTransform, debugExtra: data.debugExtra});
       }
@@ -317,7 +346,8 @@ class Controller {
   }
 
   _workerTrackUpdate(modelViewTransform, trackingFeatures) {
-    return new Promise(async (resolve, reject) => {
+    return new Promise((resolve, reject) => {
+      if (!this.worker) return reject(new Error('controller disposed'));
       this.workerTrackDone = (data) => {
         resolve(data.modelViewTransform);
       }
@@ -385,7 +415,7 @@ class Controller {
     const projMatrix = [];
     for (let i = 0; i < 4; i++) {
       for (let j = 0; j < 4; j++) {
-	projMatrix.push(proj[j][i]);
+        projMatrix.push(proj[j][i]);
       }
     }
     return projMatrix;

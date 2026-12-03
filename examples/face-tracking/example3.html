@@ -4,7 +4,7 @@
 <html>
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script src="https://aframe.io/releases/1.4.1/aframe.min.js"></script>
+    <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
     <script src="../../src/face-target/aframe.js" type="module"></script>
 
     <script>
@@ -85,7 +85,7 @@
     </div>
 
     <div class="example-container">
-      <a-scene mindar-face="autoStart: false; filterBeta: 100; filterMinCF: 0.1" embedded color-space="sRGB" renderer="colorManagement: true, physicallyCorrectLights" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+      <a-scene mindar-face="autoStart: false; filterBeta: 100; filterMinCF: 0.1" embedded renderer="colorManagement: true" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
         <a-camera active="false" position="0 0 0" look-controls="enabled: false"></a-camera>
 
         <a-entity mindar-face-target="anchorIndex: 1">

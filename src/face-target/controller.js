@@ -4,13 +4,20 @@ import {Estimator} from "./face-geometry/estimator.js";
 import {createThreeFaceGeometry as  _createThreeFaceGeometry} from "./face-geometry/face-geometry.js";
 import {positions as canonicalMetricLandmarks} from "./face-geometry/face-data.js";
 import {OneEuroFilter} from '../libs/one-euro-filter.js';
+import {nextFrame} from '../libs/next-frame.js';
 
 const DEFAULT_FILTER_CUTOFF = 0.001; // 1Hz. time period in milliseconds
 const DEFAULT_FILTER_BETA = 1;
 
 class Controller {
-  constructor({onUpdate=null, filterMinCF=null, filterBeta=null}) {
+  // wasmPath / modelPath: optional urls to self-host the mediapipe wasm runtime and face landmarker model
+  constructor({onUpdate=null, filterMinCF=null, filterBeta=null, wasmPath=null, modelPath=null}={}) {
     this.customFaceGeometries = [];
+    this.wasmPath = wasmPath;
+    this.modelPath = modelPath;
+    this.faceMeshHelper = null;
+    this.processingVideo = false;
+    this.processingLoopId = 0; // identifies the active processing loop, so that a stale loop can never resume
     this.estimator = null;
     this.lastEstimateResult = null;
     this.filterMinCF = filterMinCF === null? DEFAULT_FILTER_CUTOFF: filterMinCF;
@@ -31,8 +38,21 @@ class Controller {
   async setup(flipFace) {
     this.flipFace = flipFace;
     await waitCV();
-    this.faceMeshHelper = new FaceMeshHelper();
-    await this.faceMeshHelper.init();
+    // the mediapipe graph is expensive to create, so it is reused across stop() / start()
+    if (!this.faceMeshHelper) {
+      const faceMeshHelper = new FaceMeshHelper({wasmPath: this.wasmPath, modelPath: this.modelPath});
+      await faceMeshHelper.init();
+      this.faceMeshHelper = faceMeshHelper;
+    }
+  }
+
+  // stop processing and release the mediapipe resources
+  dispose() {
+    this.stopProcessVideo();
+    if (this.faceMeshHelper) {
+      this.faceMeshHelper.dispose();
+      this.faceMeshHelper = null;
+    }
   }
 
   onInputResized(input) {
@@ -57,16 +77,21 @@ class Controller {
     if (this.processingVideo) return;
 
     const flippedCanvasElement = document.createElement('canvas');
-    flippedCanvasElement.width = input.width;
-    flippedCanvasElement.height = input.height;
     const flippedInputContext = flippedCanvasElement.getContext('2d');
 
     this.processingVideo = true;
+    const loopId = ++this.processingLoopId;
+    const isActive = () => this.processingVideo && this.processingLoopId === loopId;
 
-    const doProcess = async () => {
+    const processFrame = async () => {
       let results;
 
       if (this.flipFace) {
+        // input dimensions change when a phone is rotated
+        if (flippedCanvasElement.width !== input.width || flippedCanvasElement.height !== input.height) {
+          flippedCanvasElement.width = input.width;
+          flippedCanvasElement.height = input.height;
+        }
         flippedInputContext.clearRect(0, 0, flippedCanvasElement.width, flippedCanvasElement.height);
         flippedInputContext.save();
         flippedInputContext.translate(flippedCanvasElement.width, 0);
@@ -77,61 +102,70 @@ class Controller {
       } else {
         results = await this.faceMeshHelper.detect(input);
       }
+      if (!isActive()) return;
 
       if (results.faceLandmarks.length === 0) {
-	this.lastEstimateResult = null;
-	this.onUpdate({hasFace: false});
+        this.lastEstimateResult = null;
+        this.onUpdate && this.onUpdate({hasFace: false});
 
-	for (let i = 0; i < this.landmarkFilters.length; i++) {
-	  this.landmarkFilters[i].reset();
-	}
-	this.faceMatrixFilter.reset();
-	this.faceScaleFilter.reset();
+        for (let i = 0; i < this.landmarkFilters.length; i++) {
+          this.landmarkFilters[i].reset();
+        }
+        this.faceMatrixFilter.reset();
+        this.faceScaleFilter.reset();
       } else {
-	const landmarks = results.faceLandmarks[0].map((l) => {
-	  return [l.x, l.y, l.z];
-	});
-	const estimateResult = this.estimator.estimate(landmarks);
+        const landmarks = results.faceLandmarks[0].map((l) => {
+          return [l.x, l.y, l.z];
+        });
+        const blendshapes = results.faceBlendshapes? results.faceBlendshapes[0]: undefined;
+        const estimateResult = this.estimator.estimate(landmarks);
 
-	if (this.lastEstimateResult === null) {
-	  this.lastEstimateResult = estimateResult;
-	} else {
-	  const lastMetricLandmarks = this.lastEstimateResult.metricLandmarks;
-	  const lastFaceMatrix = this.lastEstimateResult.faceMatrix;
-	  const lastFaceScale = this.lastEstimateResult.faceScale;
+        if (this.lastEstimateResult === null) {
+          this.lastEstimateResult = {...estimateResult, blendshapes};
+        } else {
+          const lastMetricLandmarks = this.lastEstimateResult.metricLandmarks;
 
-	  const newMetricLandmarks = [];
-	  for (let i = 0; i < lastMetricLandmarks.length; i++) {
-	    newMetricLandmarks[i] = this.landmarkFilters[i].filter(Date.now(), estimateResult.metricLandmarks[i]);
-	  }
+          const newMetricLandmarks = [];
+          for (let i = 0; i < lastMetricLandmarks.length; i++) {
+            newMetricLandmarks[i] = this.landmarkFilters[i].filter(Date.now(), estimateResult.metricLandmarks[i]);
+          }
 
-	  const newFaceMatrix = this.faceMatrixFilter.filter(Date.now(), estimateResult.faceMatrix);
+          const newFaceMatrix = this.faceMatrixFilter.filter(Date.now(), estimateResult.faceMatrix);
 
-	  const newFaceScale = this.faceScaleFilter.filter(Date.now(), [estimateResult.faceScale]);
+          const newFaceScale = this.faceScaleFilter.filter(Date.now(), [estimateResult.faceScale]);
 
-	  this.lastEstimateResult = {
-	    metricLandmarks: newMetricLandmarks,
-	    faceMatrix: newFaceMatrix,
-	    faceScale: newFaceScale[0],
-      blendshapes: results.faceBlendshapes[0],
-	  }
-	}
+          this.lastEstimateResult = {
+            metricLandmarks: newMetricLandmarks,
+            faceMatrix: newFaceMatrix,
+            faceScale: newFaceScale[0],
+            blendshapes,
+          }
+        }
 
-	//console.log("resuts", results);
-	//console.log("estimateResult", estimateResult);
-	if (this.onUpdate) {
-	  this.onUpdate({hasFace: true, estimateResult: this.lastEstimateResult});
-	}
+        if (this.onUpdate) {
+          this.onUpdate({hasFace: true, estimateResult: this.lastEstimateResult});
+        }
 
-	for (let i = 0; i < this.customFaceGeometries.length; i++) {
-	  this.customFaceGeometries[i].updatePositions(estimateResult.metricLandmarks);
-	}
-      }
-      if (this.processingVideo) {
-	window.requestAnimationFrame(doProcess);
+        for (let i = 0; i < this.customFaceGeometries.length; i++) {
+          this.customFaceGeometries[i].updatePositions(estimateResult.metricLandmarks);
+        }
       }
     }
-    window.requestAnimationFrame(doProcess);
+
+    const startProcessing = async () => {
+      await nextFrame(input);
+      while (isActive()) {
+        try {
+          await processFrame();
+        } catch (e) {
+          if (!isActive()) break; // controller was stopped/disposed in the middle of a frame
+          console.error("MindAR: failed to process frame", e);
+        }
+        if (!isActive()) break;
+        await nextFrame(input);
+      }
+    }
+    startProcessing();
   }
 
   stopProcessVideo() {

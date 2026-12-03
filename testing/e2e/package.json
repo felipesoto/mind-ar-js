@@ -1,0 +1,9 @@
+{
+  "name": "mind-ar-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end browser tests of the mind-ar production build, using a simulated camera",
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
+}

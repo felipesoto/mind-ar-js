@@ -71,7 +71,7 @@ function GetProgram(prunedExtremasHeight, pyramidImagesLength) {
 
 
 export const computeExtremaFreak = (args) => {
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     const { gaussianImagesT, prunedExtremas, prunedExtremasAngles, freakPointsT, pyramidImagesLength } = args.inputs;
     /** @type {MathBackendCPU} */
     const backend = args.backend;

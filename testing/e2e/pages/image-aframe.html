@@ -1,0 +1,67 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>e2e: image tracking + A-Frame (production build)</title>
+  <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+  <script src="/dist/mindar-image-aframe.prod.js"></script>
+  <style>
+    body { margin: 0; }
+    .container { overflow: hidden; position: absolute; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <a-scene mindar-image="imageTargetSrc: /examples/image-tracking/assets/band-example/raccoon.mind; autoStart: false" embedded vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+      <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+      <a-entity id="target" mindar-image-target="targetIndex: 0">
+        <a-plane color="cyan" opacity="0.5" position="0 0 0" height="1" width="1"></a-plane>
+      </a-entity>
+    </a-scene>
+  </div>
+  <script type="module">
+    import {installFakeCamera, pass, fail, waitFor, measureRate} from './fake-camera.js';
+
+    try {
+      await installFakeCamera('/examples/image-tracking/assets/band-example/raccoon.png', {imageWidth: 300});
+
+      const sceneEl = document.querySelector('a-scene');
+      const target = document.querySelector('#target');
+      let ready = 0, found = 0, updates = 0, errors = [];
+      sceneEl.addEventListener('arReady', () => { ready += 1; });
+      sceneEl.addEventListener('arError', (e) => { errors.push(e.detail.error); });
+      target.addEventListener('targetFound', () => { found += 1; });
+      target.addEventListener('targetUpdate', () => { updates += 1; });
+
+      await waitFor(() => sceneEl.renderStarted, {message: 'a-scene render start'});
+      const arSystem = sceneEl.systems['mindar-image-system'];
+      arSystem.start();
+      await waitFor(() => found === 1 || errors.length > 0, {message: 'target found'});
+      if (errors.length > 0) throw new Error(`arError: ${errors}`);
+      if (ready !== 1) throw new Error('arReady not emitted');
+      if (!target.object3D.visible) throw new Error('target entity not visible');
+      const trackingFps = await measureRate(() => updates);
+
+      // pause() / unpause()
+      arSystem.pause(true);
+      const pausedUpdates = await measureRate(() => updates, 500);
+      if (pausedUpdates !== 0) throw new Error('still processing while paused');
+      arSystem.unpause();
+      const resumedFps = await measureRate(() => updates, 1000);
+      if (!(resumedFps > 0)) throw new Error('not processing after unpause');
+
+      // stop() + start()
+      arSystem.stop();
+      if (document.querySelectorAll('video').length !== 0) throw new Error('video element not removed after stop()');
+      if (target.object3D.visible) throw new Error('target still visible after stop()');
+      arSystem.start();
+      await waitFor(() => ready === 2 && found === 2 && target.object3D.visible, {message: 'tracking after restart'});
+
+      pass({trackingFps, aframe: AFRAME.version, three: AFRAME.THREE.REVISION});
+    } catch (e) {
+      fail(e);
+    }
+  </script>
+</body>
+</html>

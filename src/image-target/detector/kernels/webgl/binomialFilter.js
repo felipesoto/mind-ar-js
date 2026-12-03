@@ -50,7 +50,7 @@ function GetKernels(image){
 }
 
 export const binomialFilter = (args) =>{//{inputs: UnaryInputs, backend: MathBackendCPU}
-  /** @type {import('@tensorflow/tfjs').TensorInfo} */
+  /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
   const image = args.inputs.image;
   /** @type {MathBackendWebGL} */
   const backend = args.backend;

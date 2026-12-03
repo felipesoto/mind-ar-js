@@ -1,4 +1,4 @@
-import * as tf from '@tensorflow/tfjs';
+import * as tf from '@tensorflow/tfjs-core';
 import {buildModelViewProjectionTransform, computeScreenCoordiate} from '../estimation/utils.js';
 
 const AR2_DEFAULT_TS = 6;
@@ -44,6 +44,13 @@ class Tracker {
     }
 
     this.kernelCaches = {};
+  }
+
+  dispose() {
+    [...this.featurePointsListT, ...this.imagePixelsListT, ...this.imagePropertiesListT].forEach((t) => t.dispose());
+    this.featurePointsListT = [];
+    this.imagePixelsListT = [];
+    this.imagePropertiesListT = [];
   }
 
   dummyRun(inputT) {
@@ -238,7 +245,7 @@ class Tracker {
     return tf.tidy(() => {
       const programs = this.kernelCaches.computeMatching;
       const allSims = this._compileAndRun(programs[0], [featurePointsT, imagePixelsT, imagePropertiesT, projectedImageT]);
-      const maxIndex = allSims.argMax(1);
+      const maxIndex = tf.argMax(allSims, 1);
       const matchingPointsT = this._compileAndRun(programs[1], [featurePointsT, imagePropertiesT, maxIndex]);
       const simT = this._compileAndRun(programs[2], [allSims, maxIndex]);
       return {matchingPointsT, simT};

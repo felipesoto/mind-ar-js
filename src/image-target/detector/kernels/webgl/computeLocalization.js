@@ -1,4 +1,4 @@
-import {tensor} from '@tensorflow/tfjs'
+import {tensor} from '@tensorflow/tfjs-core'
 
 const cache={};
 function GetProgram(numDogPyramidImages,extremasListLength){
@@ -44,7 +44,7 @@ function GetProgram(numDogPyramidImages,extremasListLength){
 }
 
 export const computeLocalization=(args)=>{
-	/** @type {import('@tensorflow/tfjs').TensorInfo} */
+	/** @type {import('@tensorflow/tfjs-core').TensorInfo} */
 	const {prunedExtremasList, dogPyramidImagesT} = args.inputs;
 	/** @type {MathBackendWebGL} */
 	const backend = args.backend;

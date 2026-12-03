@@ -30,7 +30,7 @@ function GetProgram(histograms){
 }
 
 export const smoothHistograms=(args)=>{
-    /** @type {import('@tensorflow/tfjs').TensorInfo} */
+    /** @type {import('@tensorflow/tfjs-core').TensorInfo} */
     let {histograms} = args.inputs;
     /** @type {MathBackendWebGL} */
     const backend = args.backend;

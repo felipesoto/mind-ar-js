@@ -4,7 +4,7 @@
 <html>
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script src="https://aframe.io/releases/1.4.1/aframe.min.js"></script>
+    <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
     <script src="../../src/face-target/aframe.js" type="module"></script>
     
     <script>
@@ -75,7 +75,7 @@
 	<img id="earring" src="./assets/earring/thumbnail.png"/>
       </div>
 
-      <a-scene mindar-face embedded color-space="sRGB" renderer="colorManagement: true, physicallyCorrectLights" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+      <a-scene mindar-face embedded renderer="colorManagement: true" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
         <a-assets>
           <a-asset-item id="headModel" src="./assets/sparkar/headOccluder.glb"></a-asset-item>
           <a-asset-item id="glassesModel" src="./assets/glasses/scene.gltf"></a-asset-item>
