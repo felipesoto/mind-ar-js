@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Creador AR** (`studio/`, `npm run studio`): a static web app to build an image tracking experience without code. It compiles the target images in the browser, rates their quality from the compiled data (detection points, their spread over the image, tracking points), places content on them (image, video, `.glb` model, text, link button), previews the result with a simulated or the real camera, and downloads a zip ready for any https hosting. `npm run build:studio` creates a self-contained copy in `dist-studio/`.
+- Documentation in Spanish (`docs/`): quick start, Creador AR, target images, integration (A-Frame, three.js, bundlers, React, options / events / methods), publishing and troubleshooting, and a roadmap.
+- End-to-end test of the Creador AR (`studio` page of `npm run test:e2e`), including a check of the downloaded package.
+
+### Fixes
+
+- The image target compiler paused while its tab was in the background: it waited for `requestAnimationFrame` between scales, which does not fire there. It yields with a timer now.
+- An error while compiling (e.g. no WebGL) left the promise of `compileImageTargets()` pending forever. It rejects now. The progress callback is optional.
+- Every compilation in the browser left a web worker behind.
+
 ## 1.3.0
 
 Modernization of the project (previous version: 1.2.5, January 2024). The tracking algorithms are unchanged, and `.mind` files compiled with previous versions keep working.

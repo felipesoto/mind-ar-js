@@ -1,0 +1,161 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>e2e: Creador AR (studio)</title>
+  <style>
+    body { margin: 0; }
+    iframe { display: block; width: 100vw; height: 100vh; border: 0; }
+  </style>
+</head>
+<body>
+  <iframe id="studio" src="/studio/index.html"></iframe>
+  <script type="module">
+    // Drives the studio like a user: sample target -> quality -> content -> simulated preview -> package.
+    import {pass, fail, step, waitFor} from './fake-camera.js';
+    import {createZip, crc32} from '/studio/js/zip.js';
+
+    const inflate = async (bytes) => new Uint8Array(await new Response(
+      new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+    ).arrayBuffer());
+
+    // reads a zip back: {name: Uint8Array}. Checks the sizes and crc of every entry.
+    const readZip = async (blob) => {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const view = new DataView(bytes.buffer);
+      const end = bytes.length - 22;
+      if (view.getUint32(end, true) !== 0x06054b50) throw new Error('zip: end of central directory not found');
+      const count = view.getUint16(end + 10, true);
+      let offset = view.getUint32(end + 16, true);
+      const files = {};
+      for (let i = 0; i < count; i++) {
+        if (view.getUint32(offset, true) !== 0x02014b50) throw new Error('zip: bad central directory entry');
+        const method = view.getUint16(offset + 10, true);
+        const crc = view.getUint32(offset + 16, true);
+        const compressedSize = view.getUint32(offset + 20, true);
+        const size = view.getUint32(offset + 24, true);
+        const nameLength = view.getUint16(offset + 28, true);
+        const localOffset = view.getUint32(offset + 42, true);
+        const name = new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
+        const dataStart = localOffset + 30 + view.getUint16(localOffset + 26, true) + view.getUint16(localOffset + 28, true);
+        const body = bytes.subarray(dataStart, dataStart + compressedSize);
+        const data = method === 8 ? await inflate(body) : body;
+        if (data.length !== size) throw new Error(`zip: wrong size for ${name}`);
+        if (crc32(data) !== crc) throw new Error(`zip: wrong crc for ${name}`);
+        files[name] = data;
+        offset += 46 + nameLength + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+      }
+      return files;
+    };
+
+    try {
+      // the zip writer on its own: a compressible text, binary data, and a name with non-ascii characters
+      step('zip round trip');
+      const text = 'realidad aumentada '.repeat(500);
+      const binary = crypto.getRandomValues(new Uint8Array(3000));
+      const unzipped = await readZip(await createZip([
+        {name: 'carpeta/texto.txt', data: text},
+        {name: 'carpeta/datos.bin', data: binary},
+        {name: 'carpeta/año.txt', data: 'ñ'},
+      ]));
+      if (new TextDecoder().decode(unzipped['carpeta/texto.txt']) !== text) throw new Error('zip: text entry differs');
+      if (unzipped['carpeta/datos.bin'].some((value, index) => value !== binary[index])) throw new Error('zip: binary entry differs');
+      if (!unzipped['carpeta/año.txt']) throw new Error('zip: utf-8 name lost');
+
+      const frame = document.querySelector('#studio');
+      await waitFor(() => frame.contentDocument && frame.contentDocument.querySelector('[data-action="load-sample"]'), {message: 'studio loaded'});
+      const win = frame.contentWindow;
+      const doc = frame.contentDocument;
+      const click = (selector) => {
+        const el = doc.querySelector(selector);
+        if (!el) throw new Error(`not found: ${selector}`);
+        el.click();
+      };
+
+      // the package is downloaded through a link: keep the blob instead
+      let downloaded = null;
+      win.HTMLAnchorElement.prototype.click = function () {
+        if (this.download) downloaded = {name: this.download, blob: fetch(this.href).then((response) => response.blob())};
+      };
+
+      step('compile the sample target');
+      const startTime = performance.now();
+      click('[data-action="load-sample"]');
+      await waitFor(() => doc.querySelector('.quality-score') || doc.querySelector('.note.is-error'), {timeout: 120000, message: 'target compiled'});
+      const compileSeconds = Math.round((performance.now() - startTime) / 100) / 10;
+      const error = doc.querySelector('.note.is-error');
+      if (error) throw new Error(`compile failed: ${error.textContent}`);
+      const score = Number(doc.querySelector('.quality-score').textContent);
+      if (!(score >= 50 && score <= 100)) throw new Error(`unexpected quality score of the sample card: ${score}`);
+
+      step('add content');
+      click('[data-action="go"][data-step="contenido"]');
+      click('[data-action="add-layer"][data-type="texto"]');
+      click('[data-action="add-layer"][data-type="boton"]');
+      const href = doc.querySelector('#f-href');
+      href.value = 'ejemplo.cl/contacto';
+      href.dispatchEvent(new win.Event('input', {bubbles: true}));
+      // an image, dropped on the mat
+      const image = await (await fetch('/examples/image-tracking/assets/band-example/raccoon-color.png')).blob();
+      const transfer = new win.DataTransfer();
+      transfer.items.add(new win.File([image], 'Mapache día.png', {type: 'image/png'}));
+      doc.querySelector('#mat').dispatchEvent(new win.DragEvent('drop', {dataTransfer: transfer, bubbles: true, cancelable: true}));
+      await waitFor(() => doc.querySelectorAll('.layer').length === 3, {message: 'three layers on the mat'});
+
+      // moving a layer with the keyboard updates its position field
+      const layer = doc.querySelector('.layer.is-selected');
+      layer.focus();
+      layer.dispatchEvent(new win.KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey: true, bubbles: true}));
+      if (doc.querySelector('#f-x').value !== '10') throw new Error(`layer not moved by the keyboard: x = ${doc.querySelector('#f-x').value}`);
+
+      step('preview with the simulated camera');
+      click('[data-action="go"][data-step="probar"]');
+      const preview = () => doc.querySelector('#preview').contentDocument;
+      await waitFor(() => preview() && preview().querySelector('#comenzar') && preview().querySelector('a-scene') && preview().querySelector('a-scene').hasLoaded, {message: 'preview loaded'});
+      const target = preview().querySelector('[mindar-image-target]');
+      let arError = null;
+      preview().querySelector('a-scene').addEventListener('arError', (event) => { arError = event.detail.error; });
+      preview().querySelector('#comenzar').click();
+      const noFrames = () => preview().querySelector('#camara-simulada-aviso');
+      await waitFor(() => target.object3D.visible || arError || noFrames(), {message: 'target found in the preview'});
+      if (arError) throw new Error(`arError in the preview: ${arError}`);
+      if (!preview().querySelector('#inicio').hidden) throw new Error('start screen still visible');
+      // The Linux build of WebKit does not deliver the frames of the canvas capture of the preview (see
+      // KnownIssues.md). The studio then tells the user to switch camera: accepted there, and only there.
+      const isWebKit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent);
+      const tracked = !noFrames();
+      if (!tracked && !isWebKit) throw new Error('the simulated camera delivered no frames');
+      if (tracked && !preview().querySelector('#pista').hidden) throw new Error('hint still visible while the target is tracked');
+      const labels = [...preview().querySelectorAll('[ar-label]')];
+      if (labels.length !== 2 || !labels.every((el) => el.getObject3D('mesh'))) throw new Error('text / button not rendered');
+      const button = preview().querySelector('[data-href]');
+      if (button.dataset.href !== 'https://ejemplo.cl/contacto' || !button.classList.contains('clickable')) throw new Error(`unexpected button link: ${button.dataset.href}`);
+      await waitFor(() => {
+        const mesh = preview().querySelector('a-image').getObject3D('mesh');
+        return mesh && mesh.material.map && mesh.material.map.image;
+      }, {message: 'image layer textured'});
+
+      step('package');
+      click('[data-action="go"][data-step="descargar"]');
+      await waitFor(() => doc.querySelector('.filelist') && !doc.querySelector('[data-action="download-zip"]').disabled, {message: 'package listed'});
+      click('[data-action="download-zip"]');
+      await waitFor(() => downloaded, {message: 'zip downloaded'});
+      const files = await readZip(await downloaded.blob);
+      const expected = ['index.html', 'targets.mind', 'lib/mindar-image-aframe.prod.js', 'lib/experiencia.js', 'lib/experiencia.css', 'assets/objetivo-1.jpg', 'assets/mapache-dia.png', 'LEEME.txt']
+        .map((name) => `mi-experiencia-ar/${name}`);
+      const missing = expected.filter((name) => !files[name]);
+      if (missing.length || Object.keys(files).length !== expected.length) throw new Error(`unexpected package: ${Object.keys(files).join(', ')}`);
+      const html = new TextDecoder().decode(files['mi-experiencia-ar/index.html']);
+      for (const needle of ['imageTargetSrc: targets.mind', 'src="lib/mindar-image-aframe.prod.js"', 'src="assets/mapache-dia.png"', 'data-href="https://ejemplo.cl/contacto"', 'mindar-image-target="targetIndex: 0"']) {
+        if (!html.includes(needle)) throw new Error(`index.html of the package lacks: ${needle}`);
+      }
+      if (html.includes('blob:') || html.includes('CAMARA_SIMULADA')) throw new Error('index.html of the package contains preview-only urls');
+
+      pass({compileSeconds, score, preview: tracked ? 'tracked' : 'no simulated camera frames', zipBytes: (await downloaded.blob).size});
+    } catch (e) {
+      fail(e);
+    }
+  </script>
+</body>
+</html>

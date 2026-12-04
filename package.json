@@ -20,6 +20,8 @@
     "watch": "vite build --watch --config vite.config.dev.js",
     "build-dev": "vite build --config vite.config.dev.js",
     "build": "vite build --config vite.config.prod.js",
+    "studio": "node scripts/studio.mjs",
+    "build:studio": "npm run build && node scripts/build-studio.mjs",
     "test:unit": "node --test testing/unit/face-estimator.test.mjs",
     "test:e2e": "docker compose -f testing/e2e/docker-compose.yml run --build --rm e2e"
   },

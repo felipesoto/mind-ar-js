@@ -27,6 +27,28 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete list, including the (few) brea
 
 The documentation of the original project still applies: https://hiukim.github.io/mind-ar-js-doc
 
+## Creador AR: build an experience without code
+
+`studio/` is a web app that turns a card or any printed image into an AR experience: drop the image, check how well a camera will recognize it, place content on it (image, video, 3D model, text, link button), try it with a simulated camera and download a folder ready for any https hosting. It is static and runs entirely in the browser: nothing is uploaded.
+
+```
+npm install
+npm run build
+npm run studio        # http://localhost:8090/studio/
+```
+
+`npm run build:studio` creates `dist-studio/`, a self-contained copy to host it online. The interface is in Spanish.
+
+## Documentación en español
+
+Guides for users and developers are in [`docs/`](docs/README.md):
+
+- [Creador AR](docs/creador.md): the app above, step by step.
+- [Imágenes objetivo](docs/imagenes-objetivo.md): how to choose a target image that tracks well.
+- [Integración](docs/integracion.md): using the library from your own code (A-Frame, three.js, bundlers, React), with the options, events and methods of image and face tracking.
+- [Publicar](docs/publicar.md): hosting, testing on a phone and troubleshooting.
+- [Hoja de ruta](docs/hoja-de-ruta.md): proposed improvements.
+
 
 # Fund Raising
 
@@ -256,7 +278,9 @@ new MindARThree({container, wasmPath: '/mediapipe/wasm', modelPath: '/mediapipe/
 The wasm files must come from the same `@mediapipe/tasks-vision` version the library was built with (1.2.3).
 
 # Target Images Compiler
-You can compile your own target images right on the browser using this friendly Compiler tools. If you don't know what it is, go through the Quick Start guide 
+The Creador AR of this repository (`npm run studio`, see above) compiles target images, rates their quality and exports the `.mind` file, alone or inside a complete experience.
+
+The original project also hosts an online compiler. If you don't know what it is, go through the Quick Start guide 
 
 https://hiukim.github.io/mind-ar-js-doc/tools/compile
 
@@ -285,6 +309,8 @@ Whatever you can think of. It's an opensource web AR framework for everyone!
 1. `/src` folder contains majority of the source code
 2. `/examples` folder contains examples to test out during development
 3. `/testing/e2e` folder contains the automated end-to-end tests, and `/testing/unit` the unit tests
+4. `/studio` folder contains the Creador AR (static app, loads the build from `/dist`), and `/scripts` its local server and deploy script
+5. `/docs` folder contains the documentation (in Spanish)
 
 #### Setup
 
@@ -320,7 +346,7 @@ The examples need a webcam. To work without one, see the simulated camera of the
 
 For the end-to-end tests, run `> npm run build` and then `> npm run test:e2e`. Docker is required.
 
-The tests open the production build in real browsers (Playwright, inside a container), replace the camera with a video stream of a target image or a face, and check the complete pipeline: target compilation, detection, tracking, anchors, `stop()` / `start()` cycles and gpu memory leaks.
+The tests open the production build in real browsers (Playwright, inside a container), replace the camera with a video stream of a target image or a face, and check the complete pipeline: target compilation, detection, tracking, anchors, `stop()` / `start()` cycles and gpu memory leaks. The `studio` page drives the Creador AR like a user (sample target, content, simulated preview) and validates the downloaded package.
 
 By default the tests run on Chromium and Firefox. Other options are set through environment variables:
 
@@ -339,7 +365,7 @@ The same test pages can be opened by hand, also on a phone and without https, si
 node testing/e2e/serve.mjs 8080
 ```
 
-and open `http://<your ip>:8080/testing/e2e/pages/image-three.html` (or `image-aframe`, `face-three`, `face-aframe`, `image-compiler`).
+and open `http://<your ip>:8080/testing/e2e/pages/image-three.html` (or `image-aframe`, `face-three`, `face-aframe`, `image-compiler`, `studio`).
 
 #### Compiling targets in node.js
 

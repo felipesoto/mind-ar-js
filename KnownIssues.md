@@ -48,6 +48,12 @@ The face tracking bundles are ~0.2 MB (66 kB gzipped) since v1.3.0, which remove
 
 The largest downloads of face tracking are not part of the bundles: the MediaPipe wasm runtime (14.7 MB, 3.3 MB as compressed by the CDN) and the face landmarker model (3.8 MB) are fetched when face tracking starts, and cached by the browser.
 
+## Creador AR: the simulated camera on WebKit
+
+The preview of the Creador AR (`studio/`) replaces the camera with a canvas capture of the target image. The Linux build of WebKit used by the end-to-end tests never delivers the frames of that capture (the video stays without dimensions). It is not known whether Safari on macOS / iOS is affected: it could not be tested.
+
+When no frame arrives within 6 seconds, the preview says so and suggests the real camera, or Chrome / Firefox. Compiling, editing and downloading the package are not affected, and neither is the downloaded experience, which uses the real camera.
+
 ## End-to-end tests on WebKit
 
 The Linux build of WebKit used by the tests does not always deliver the frames of the simulated camera (a canvas capture stream), in particular for a capture that starts some time after a previous one was stopped. The test page then times out with a video that never became ready. The test runner retries a failed page once. This does not happen with a real camera.

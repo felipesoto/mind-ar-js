@@ -9,7 +9,7 @@ import * as playwright from 'playwright';
 import {startServer} from './serve.mjs';
 
 const browsers = (process.env.BROWSERS || 'chromium,firefox').split(',').map((s) => s.trim()).filter(Boolean);
-const pages = (process.env.PAGES || 'image-compiler,image-three,image-aframe,face-three,face-aframe').split(',').map((s) => s.trim()).filter(Boolean);
+const pages = (process.env.PAGES || 'image-compiler,image-three,image-aframe,face-three,face-aframe,studio').split(',').map((s) => s.trim()).filter(Boolean);
 const TIMEOUT = Number(process.env.TIMEOUT || 150000);
 const RETRIES = Number(process.env.RETRIES || 1);
 

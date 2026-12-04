@@ -14,8 +14,9 @@ class CompilerBase {
   }
 
   // input html Images
-  compileImageTargets(images, progressCallback) {
-    return new Promise(async (resolve, reject) => {
+  // (an async function: an error while compiling rejects the returned promise, instead of leaving it pending forever)
+  async compileImageTargets(images, progressCallback = () => {}) {
+    {
       const targetImages = [];
       for (let i = 0; i < images.length; i++) {
         const img = images[i];
@@ -63,8 +64,8 @@ class CompilerBase {
       for (let i = 0; i < targetImages.length; i++) {
         this.data[i].trackingData = trackingDataList[i];
       }
-      resolve(this.data);
-    });
+      return this.data;
+    }
   }
 
   // not exporting imageList because too large. rebuild this using targetImage
@@ -126,7 +127,9 @@ const _extractMatchingFeatures = async (imageList, doneCallback) => {
     // TODO: can improve performance greatly if reuse the same detector. just need to handle resizing the kernel outputs
     const detector = new Detector(image.width, image.height);
 
-    await tf.nextFrame();
+    // let the page repaint (progress) between scales. A timer instead of tf.nextFrame(): requestAnimationFrame
+    // does not fire in a background tab, which paused the compilation until the tab was visible again
+    await new Promise((resolve) => setTimeout(resolve, 0));
     tf.tidy(() => {
       //const inputT = tf.tensor(image.data, [image.data.length]).reshape([image.height, image.width]);
       const inputT = tf.reshape(tf.tensor(image.data, [image.data.length], 'float32'), [image.height, image.width]);

@@ -1,0 +1,105 @@
+/* Estilos de una experiencia AR creada con el Creador AR (MindAR). */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html {
+  background: #000;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* contenedor de la cámara y la escena */
+/* isolation: MindAR pone el video de la cámara con z-index negativo; así queda detrás de la escena
+   y no detrás del fondo de la página */
+.ar {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* pantalla de inicio y aviso de error */
+.pantalla {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 32px 24px;
+  box-sizing: border-box;
+  text-align: center;
+  color: #fff;
+  background: #101614;
+}
+
+.pantalla h1 {
+  margin: 0;
+  max-width: 18ch;
+  font-size: clamp(1.6rem, 6vw, 2.4rem);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.pantalla p {
+  margin: 0;
+  max-width: 32ch;
+  font-size: 1.05rem;
+  line-height: 1.5;
+  color: rgb(255 255 255 / 0.82);
+  text-wrap: pretty;
+}
+
+.pantalla button {
+  margin-top: 12px;
+  min-height: 52px;
+  padding: 0 32px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color, #d4006e);
+  color: var(--color-texto, #fff);
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pantalla button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+/* miniatura de la imagen que hay que buscar, mientras la cámara no la ve */
+#pista {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px 8px 8px;
+  border-radius: 12px;
+  box-sizing: border-box;
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+  font-size: 0.95rem;
+  transform: translateX(-50%);
+}
+
+#pista img {
+  width: 56px;
+  height: 56px;
+  border-radius: 6px;
+  object-fit: cover;
+}
